@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#101921"><meta name="description" content="通过局域网控制 Windows 鼠标和键盘">
+  <title>轻触 · 局域网触控板</title><link rel="stylesheet" href="/style.css">
+  <script defer src="/vendor/jsqr.js"></script><script type="module" src="/app.js"></script>
+</head>
+<body class="client-body">
+  <div class="app-shell">
+    <header class="topbar"><button id="menu" class="icon-button" aria-label="打开设备列表">☰</button><div class="current-heading"><h1 id="current-name">添加一台电脑</h1></div><span id="connection-status" class="badge" role="status">未连接</span></header>
+    <p id="compatibility-warning" class="transport-warning" role="alert" hidden></p>
+    <main class="touch-main">
+      <div id="touchpad" class="touchpad" role="application" aria-label="远程触控板，单指移动和轻点，双击后按住滑动可滚动，双指右键、滚动与缩放，长按拖动，可开启边缘持续移动和滚动">
+        <div class="pad-center"><div class="pad-symbol">⌁</div><strong id="pad-title">把电脑，放在指尖</strong><span id="pad-hint"></span></div>
+        <div id="edge-feedback" class="edge-feedback" role="status" hidden></div>
+      </div>
+    </main>
+    <footer class="toolbar"><button id="host-next" aria-label="循环切换可控主机"><span>▣</span>主机</button><button id="window-next" aria-label="切换下一个窗口"><span>▱</span>窗口</button><button id="media-open" aria-label="打开 Windows 媒体控制"><span>♫</span>媒体</button><button id="keyboard-open" class="keyboard-launch"><span>⌨</span>键盘</button><button id="settings-open"><span>⚙</span>设置</button></footer>
+  </div>
+  <dialog id="devices-dialog" class="sidebar"><div class="dialog-heading"><div><span class="eyebrow">我的连接</span><h2>设备</h2></div><button class="icon-button" data-close aria-label="关闭设备列表">×</button></div><div id="device-list" class="device-list"></div><button id="add-device" class="primary full">＋ 添加设备</button><p id="client-origin" class="origin-box small"></p><p id="client-version" class="small muted">正在读取客户端版本…</p><p id="target-version" class="small muted"></p><p id="transport-warning" class="transport-warning">HTTP 未加密，仅用于可信局域网。</p></dialog>
+  <dialog id="pair-dialog" class="sheet"><div class="dialog-heading"><h2>添加电脑</h2><button class="icon-button" data-close aria-label="关闭配对">×</button></div>
+    <p id="pair-security" class="notice">HTTP 未加密，仅用于可信局域网。</p>
+    <div class="scan-actions"><button id="scan-camera">实时扫码</button><label class="file-button">拍照识别<input id="scan-photo" type="file" accept="image/*" capture="environment"></label><label class="file-button">选择图片<input id="scan-file" type="file" accept="image/*"></label></div>
+    <video id="camera" playsinline muted hidden></video>
+    <form id="pair-form"><label>电脑接入地址<input id="pair-address" type="url" inputmode="url" placeholder="http://192.168.1.10:8765" required autocomplete="off"></label><label>配对码<input id="pair-code" placeholder="电脑上显示的 12 位配对码" required maxlength="18" autocomplete="off" autocapitalize="characters" spellcheck="false"></label><label>这台手机或平板的名称<input id="pair-name" value="我的手机" required maxlength="60" autocomplete="off"></label><div id="pair-target" class="notice" hidden></div><button id="pair-submit" class="primary full" type="submit">请求配对</button></form><p id="pair-status" class="message" role="status"></p>
+  </dialog>
+  <dialog id="edit-device-dialog" class="sheet"><div class="dialog-heading"><h2>编辑电脑</h2><button class="icon-button" data-close aria-label="关闭编辑">×</button></div><form id="edit-device-form"><label>显示名称<input id="edit-device-name" maxlength="60" required></label><label>电脑接入地址<input id="edit-device-address" type="url" required autocomplete="off"></label><button class="primary full" type="submit">保存并连接</button><p id="edit-device-status" class="message error" role="status"></p></form></dialog>
+  <dialog id="settings-dialog" class="sheet"><div class="dialog-heading"><h2>设置</h2><button class="icon-button" data-close aria-label="关闭设置">×</button></div><button id="help-open" class="full help-entry">使用说明 <span aria-hidden="true">›</span></button><section id="orientation-settings" hidden><label>屏幕方向<select id="screen-orientation"><option value="auto">自动旋转，遵循系统设置</option><option value="landscape">固定横屏</option><option value="portrait">固定竖屏</option></select></label></section><form id="settings-form">
+    <label>鼠标灵敏度 <output id="sensitivity-value"></output><input name="sensitivity" type="range" min="0.4" max="4" step="0.1"></label><label>滚动速度 <output id="scrollSpeed-value"></output><input name="scrollSpeed" type="range" min="0.5" max="4" step="0.1"></label><label>缩放速度 <output id="zoomSpeed-value"></output><input name="zoomSpeed" type="range" min="0.5" max="3" step="0.1"></label>
+    <label class="toggle"><span>边缘持续移动</span><input name="edgeMove" type="checkbox"></label>
+    <label>边缘判定范围 <output id="edgeRangePercent-value"></output><input name="edgeRangePercent" type="range" min="5" max="30" step="5"></label>
+    <label>垂直滚动手势<select name="verticalScroll"><option value="doubleTap">双击后按住并滑动</option><option value="twoFinger">双指滑动</option><option value="both">两种方式</option></select></label>
+    <label>快进与快退长按频率<select id="seek-rate"><option value="2">每秒 2 次</option><option value="4">每秒 4 次</option><option value="6">每秒 6 次</option><option value="8">每秒 8 次</option></select></label>
+    <label class="toggle"><span>水平滚动反向</span><input name="reverseScrollX" type="checkbox"></label><label class="toggle"><span>垂直滚动反向</span><input name="reverseScrollY" type="checkbox"></label><label class="toggle"><span>轻点点击</span><input name="tap" type="checkbox"></label><label class="toggle"><span>长按拖动</span><input name="drag" type="checkbox"></label><label>双指横向手势<select name="horizontal"><option value="navigate">返回 / 前进</option><option value="scroll">水平滚动</option></select></label><label class="toggle"><span>反转导航方向</span><input name="reverseNavigation" type="checkbox"></label></form><section class="clipboard-settings"><h3>共享文本剪贴板</h3><label class="toggle"><span>与当前电脑自动同步</span><input id="clipboard-enabled" type="checkbox"></label><p id="clipboard-status" class="small message" role="status">共享剪贴板已关闭。</p></section></dialog>
+  <dialog id="media-dialog" class="sheet media-sheet" aria-labelledby="media-heading">
+    <div class="dialog-heading"><h2 id="media-heading">媒体 · <span id="media-target">未选择电脑</span></h2><button class="icon-button" data-close aria-label="关闭媒体控制">×</button></div>
+    <div class="media-controls" role="group" aria-label="媒体与视频操作">
+      <button data-media="previous"><span aria-hidden="true">⏮</span>上一首</button>
+      <button data-media="playPause" class="primary"><span aria-hidden="true">⏯</span>播放 / 暂停</button>
+      <button data-media="next"><span aria-hidden="true">⏭</span>下一首</button>
+      <button data-media="volumeDown"><span aria-hidden="true">−</span>音量降低</button>
+      <button data-media="mute" id="mute-toggle" aria-pressed="false"><span aria-hidden="true">♪</span><span id="mute-label">静音 / 恢复</span></button>
+      <button data-media="volumeUp"><span aria-hidden="true">＋</span>音量提高</button>
+      <button data-video-key="ArrowLeft" aria-describedby="video-status"><span aria-hidden="true">←</span>快退</button>
+      <button data-video-key="Space" aria-describedby="video-status"><span aria-hidden="true">⏯</span>视频播放 / 暂停</button>
+      <button data-video-key="ArrowRight" aria-describedby="video-status"><span aria-hidden="true">→</span>快进</button>
+      <button data-video-key="f" id="video-fullscreen" aria-label="视频全屏或退出全屏，发送 F 键" aria-describedby="video-status"><span aria-hidden="true">⛶</span>全屏</button>
+      <button data-media="stop" class="media-stop">停止媒体</button>
+    </div>
+    <div class="media-focus" role="group" aria-label="视频焦点">
+      <div class="video-focus-actions"><button id="media-position">去触控板定位</button><button id="video-focus">点击电脑当前位置</button></div>
+      <label class="toggle video-confirmation"><span>已确认视频焦点</span><input id="video-confirmed" type="checkbox"></label>
+      <p id="video-status" class="small message" role="status">请先确认视频焦点。</p>
+    </div>
+    <p id="media-status" class="small message" role="status">请先连接并选择电脑。</p>
+  </dialog>
+  <dialog id="keyboard-dialog" class="sheet keyboard-sheet"><div class="dialog-heading"><h2>键盘 · <span id="keyboard-target">未选择电脑</span></h2><button class="icon-button" data-close aria-label="关闭键盘">×</button></div><label for="text-input" class="small muted">文字草稿</label><textarea id="text-input" rows="3" maxlength="4096" placeholder="中文、English、符号或换行…" autocomplete="off" autocorrect="off" spellcheck="false"></textarea><div class="send-row"><label class="toggle small"><input id="continuous" type="checkbox"><span>连续输入</span></label><button id="send-text" class="primary">发送文字</button></div><p id="text-status" class="small message" role="status"></p><p id="clipboard-keyboard-status" class="small message" role="status">共享剪贴板已关闭。</p><div id="modifier-keys" class="key-row"><button data-modifier="Control" aria-pressed="false">Ctrl</button><button data-modifier="Alt" aria-pressed="false">Alt</button><button data-modifier="Shift" aria-pressed="false">Shift</button></div><div class="key-grid">
+    <button data-key="Escape">Esc</button><button data-key="Tab">Tab</button><button data-key="Enter">Enter</button><button data-key="Backspace">⌫ 退格</button><button data-key="Delete">Delete</button><button data-key="Home">Home</button><button data-key="End">End</button><button data-key="PageUp">Page Up</button><button data-key="PageDown">Page Down</button><button data-key="ArrowLeft">←</button><button data-key="ArrowUp">↑</button><button data-key="ArrowDown">↓</button><button data-key="ArrowRight">→</button>
+    </div><div class="key-grid shortcut-grid"><button data-shortcut="copy">复制</button><button data-shortcut="paste">粘贴</button><button data-shortcut="cut">剪切</button><button data-shortcut="selectAll">全选</button><button data-shortcut="undo">撤销</button><button data-shortcut="redo">重做</button><button data-shortcut="back">返回</button><button data-shortcut="forward">前进</button><button data-shortcut="refresh">刷新</button><button data-shortcut="switchWindow">下一窗口</button><button data-shortcut="previousWindow">上一窗口</button></div><button id="keyboard-release" class="full">释放修饰键与鼠标按钮</button></dialog>
+  <dialog id="help-dialog" class="sheet help-sheet" aria-labelledby="help-heading">
+    <div class="dialog-heading"><h2 id="help-heading">使用说明</h2><button class="icon-button" data-close aria-label="返回设置">×</button></div>
+    <nav class="help-topics" aria-label="说明目录"><a href="#help-pair">连接</a><a href="#help-gestures">手势</a><a href="#help-edge">边缘移动</a><a href="#help-keyboard">键盘</a><a href="#help-media">媒体与视频</a><a href="#help-clipboard">剪贴板</a><a href="#help-display">屏幕</a><a href="#help-security">安全与排查</a></nav>
+    <section id="help-pair"><h3>连接与多台电脑</h3><p>每台 Windows 电脑分别启动服务，在电脑管理界面生成配对二维码。手机打开设备菜单，选择添加设备，扫描二维码后发起请求，再到电脑端确认。也可选择二维码图片在本机识别，或手动填写地址和 12 位配对码。二维码短时有效且仅可使用一次，过期后请刷新。</p><p>安卓扫码页面固定竖屏，首次使用时申请相机权限。扫描结束、取消或拒绝权限后返回主页面，保留原有方向设置。网页客户端在局域网 HTTP 下可能无法直接使用相机，可拍照或选择图片识别。识别资源随应用提供，无需互联网。</p><p>手机可同时连接多台电脑。主机按钮按侧边栏顺序循环切换，跳过离线、暂停、授权失效和手动断开的电脑，也可从侧边栏指定目标。切换时停止旧设备的手势、清理待发送位移并释放按键，未提交文字按电脑分别保留。编辑电脑可修改显示名称与地址；电脑 IP 或端口变化后更新地址并确认仍是原电脑。</p><p>安卓设备列表、设置与凭据使用 Android Keystore 加密保存在应用私有目录。断线、关闭应用和重启手机后保留配对，回到前台自动重新连接；手动断开的电脑需要手动重连。卸载、清除应用数据、密钥丢失或电脑撤销授权后需要重新配对。网页设备列表保存在当前浏览器的当前页面来源中，请固定使用同一入口。</p></section>
+    <section id="help-gestures"><h3>触控板手势</h3><p>单指移动控制鼠标，轻点为左键点击，连续轻点两次为双击；双指轻点为右键。长按后移动可拖动，抬手释放。垂直滚动默认使用单指方式：轻点一次后，在短时间内于相近位置再次按下，第二次保持按住时可以先停留，再上下滑动滚动；向左右滑动可滚动横向内容。第二次按住期间持续等待滑动，抬手结束；开始滚动时手机会轻微震动提示。设置中可改为双指滚动或同时使用两种方式。双指张开或捏合通过 Ctrl 加滚轮缩放，实际效果由电脑应用决定。</p><p>设置中可调整鼠标、滚动和缩放速度、轻点点击与长按拖动。水平滚动反向和垂直滚动反向分别控制对应方向，适用于单指、双指和边缘持续滚动，互不影响。设置自动保存，已有滚动方向会保留。双指横向可选择水平滚动或返回 / 前进，默认左滑返回、右滑前进，可反转导航方向。返回和前进也位于键盘快捷键区。系统保留的屏幕边缘手势可能优先响应，请从触控板内部起手。</p><p>窗口按钮按稳定顺序循环切换当前虚拟桌面的普通应用窗口，包括最小化窗口。新窗口加入列表，已关闭窗口移除；浏览器标签页和其他虚拟桌面不在此列表中。Windows 可能限制较高权限窗口的激活，应用不会提升权限。</p></section>
+    <section id="help-edge"><h3>边缘持续移动与滚动</h3><p>开启后，单指向边缘滑动并保持触摸约 0.15 秒，即沿原方向持续移动鼠标；在单指滚动期间靠近上下或左右边缘时，会沿对应方向持续滚动横向或纵向内容。也可在边缘区域内起手向外移动。识别后允许沿边滑动、继续向外滑动和小幅回摆，保持原方向；保持触摸时可持续操作，抬手或明显向内回移停止。停止容差取触控板短边的 6%，最少 24、最多 48 个逻辑像素，保持区域向内增加同样宽度的缓冲。离开保持区域、越出触控板、触摸中断、切换电脑、断线或进入后台时停止。退回内侧再滑入或抬手后重新操作可继续，不用于拖动、缩放或双指手势。</p><p id="edge-range-help">边缘宽度取触控板短边的 5%–30%，每次调整 5%，默认 10%。四周采用相同宽度，横竖屏自动适配；范围越大越容易触发，设置自动保存。</p></section>
+    <section id="help-keyboard"><h3>键盘与文字</h3><p>点击键盘打开输入区，唤起手机系统键盘。完成中文选字后点击发送文字，或启用连续输入，在停顿约半秒后提交。支持中英文、数字、符号、换行与常用 Unicode 字符。组合输入期间不发送候选文字。</p><p>连续输入且草稿为空时，手机退格键发送到电脑；正在选字或草稿非空时只编辑草稿。手动发送模式只编辑草稿。Backspace 删除电脑光标前的内容，Delete 删除光标后的内容。断线或发送失败时保留草稿，请先检查电脑内容再重发。</p><p>Ctrl、Alt、Shift 可保持按下，再次点击释放，发送文字前需释放修饰键。功能键区提供方向键、翻页与编辑快捷键，粘贴使用电脑剪贴板。隐藏页面、断线、切换电脑、旋转或取消操作时自动释放，也可使用键盘底部的释放按钮。</p></section>
+    <section id="help-media"><h3>媒体与视频控制</h3>
+      <p>播放 / 暂停、上一首、下一首与停止媒体使用 Windows 媒体键，响应对象可能是后台音乐播放器。独立的视频播放 / 暂停向已确认的前台视频窗口发送空格键。停止媒体可能重置播放进度；切换视频集数需要播放器支持。</p>
+      <p>音量与静音作用于电脑默认音频输出。面板显示实际音量与静音状态，静音按钮明确设置目标状态。其他应用或硬件仍可改变静音，电脑管理页的音频诊断日志可查看本应用请求、设置结果和外部变化。日志只保存在本机七天，不记录输入文字、剪贴板或凭据。</p>
+      <p>先用触控板将电脑鼠标移到视频画面内部，再打开面板点击「点击电脑当前位置」，也可在电脑端点入播放器后手动确认。点击视频可能同时改变播放状态。快退、快进、视频播放 / 暂停和全屏分别发送左方向键、右方向键、空格键和 F 键，要求播放器支持相应快捷键。视频播放 / 暂停位于快退与快进之间，全屏位于下一行。请勿在文字输入框中使用。</p>
+      <p>嵌入网页的播放器需要先点入视频画面，确认 Windows 前台窗口后还需核对页面焦点。Artplayer 等播放器的空格和方向键需要获得焦点；网站未绑定 F 键时，可通过触控板点击播放器自己的全屏图标。</p>
+      <p>快退与快进短按一次，按住约 350 毫秒后持续重复。设置中可选每秒 2、4、6 或 8 次，默认 4 次，实际步长由播放器决定。松手、移出按钮、取消、关闭面板、失焦、进入后台、断线或切换电脑时停止，过期操作不补发。</p>
+      <p>视频操作绑定确认时的前台窗口。该窗口失去焦点后拒绝输入，浏览器同一窗口内的标签页和页面焦点仍需自行核对。每次打开面板、切换电脑、断线或返回前台后重新确认视频焦点。窗口循环、明确静音与视频操作要求电脑服务 v1.5.0 或以上。</p>
+    </section>
+    <section id="help-clipboard"><h3>共享文本剪贴板</h3><p>安卓设置中开启后，仅与当前选中且允许输入的电脑交换纯文本，最多 4096 个字符。电脑复制或剪切后同步到手机，可切换其他应用粘贴；手机在其他应用复制后，回到轻触时同步到电脑。首次开启与切换电脑保留现有内容，下一次复制后更新。暂停或断开时停止同步。</p><p>共享剪贴板默认关闭，开关自动保存，建议仅在可信网络并使用 HTTPS 时开启。网页客户端不自动同步手机系统剪贴板，键盘里的复制、剪切和粘贴作用于电脑。</p></section>
+    <section id="help-display"><h3>屏幕与布局</h3><p>安卓默认遵循系统自动旋转，可在设置中固定横屏或竖屏，不修改手机系统设置。竖屏底栏依次为主机、窗口、媒体、键盘、设置；横屏时沿右侧保持同一顺序，左侧保留菜单和连接状态，其余空间用于触控板。方向设置自动保存，系统键盘弹出时保持当前方向。二维码扫描单独固定竖屏。</p><p>安卓隐藏顶部系统状态栏，保留系统导航、屏幕缺口和键盘所需空间。从屏幕上缘滑动可临时查看通知与时间。网页客户端的系统栏由浏览器控制。多窗口或设备管理策略可能影响显示范围与方向。</p></section>
+    <section id="help-security"><h3>安全、权限与故障排查</h3><p>核心功能在局域网内直接通信，不使用账号、中转服务或遥测。HTTP 不加密，配对凭据、输入和剪贴板文本可能被同网设备读取，请仅在可信网络使用。长期使用建议在各电脑配置受手机信任的 HTTPS 证书，所有目标电脑使用 HTTPS。服务不自动放宽防火墙、不提升权限或修改系统安全设置。</p><p>支持普通 Windows 10 / 11 桌面应用。锁屏、UAC 安全桌面及较高权限程序需在电脑处理。开机自启由电脑管理页设置，只运行监听进程，不打开网页。</p><p>无法连接时检查同一局域网、电脑地址和端口、服务运行状态、防火墙、证书与浏览器局域网访问权限。授权失效请使用新二维码重新配对。电脑撤销授权后原连接立即失去控制权限。布局或版本未更新时，从设备菜单查看应用版本，使用同签名新版 APK 覆盖安装并保留应用数据。</p></section>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body></html>

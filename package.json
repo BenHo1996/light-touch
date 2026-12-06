@@ -1,0 +1,41 @@
+{
+  "name": "lan-touchpad",
+  "version": "1.5.4",
+  "private": true,
+  "description": "局域网远程触控板与键盘",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server/main.js",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
+    "test:browser": "node tests/browser.mjs",
+    "test:edge-browser": "node tests/edge-browser.mjs",
+    "test:edge-settings": "node tests/edge-settings-browser.mjs",
+    "test:android-client": "node tests/android-client.mjs",
+    "test:media": "node --test tests/media.test.js tests/input.test.js tests/connection.test.js tests/release.test.js",
+    "test:controls": "node --test tests/controls.test.js tests/repeat.test.js tests/connection.test.js tests/input.test.js tests/release.test.js",
+    "test:controls-browser": "node tests/controls-browser.mjs",
+    "test:controls-native": "node tests/controls-native.mjs",
+    "test:media-browser": "node tests/media-browser.mjs",
+    "test:media-native": "node tests/media-native.mjs",
+    "test:orientation": "node tests/orientation-browser.mjs",
+    "test:compact-layout": "node tests/compact-layout.mjs",
+    "test:native": "node tests/native.mjs",
+    "test:clipboard-native": "node tests/clipboard-native.mjs",
+    "test:apk": "pwsh -NoProfile -File tests/apk.ps1",
+    "test:package": "pwsh -NoProfile -File tests/package.ps1",
+    "test:startup": "node tests/startup-native.mjs",
+    "test:startup-browser": "node tests/startup-browser.mjs",
+    "build:native": "node scripts/build-native.js",
+    "package:windows": "node scripts/package.js",
+    "build:android": "pwsh -NoProfile -File scripts/build-android.ps1",
+    "test:android": "pwsh -NoProfile -File scripts/build-android.ps1 -DebugBuild -ConnectedTests"
+  },
+  "dependencies": {
+    "ajv": "8.17.1",
+    "jsqr": "1.4.0",
+    "qrcode": "1.5.4",
+    "ws": "8.18.3"
+  },
+  "devDependencies": { "playwright-core": "1.56.1" }
+}

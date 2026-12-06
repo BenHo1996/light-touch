@@ -1,0 +1,267 @@
+export const defaultSettings = Object.freeze({ sensitivity: 1.4, scrollSpeed: 1.5, zoomSpeed: 1, reverseScrollX: false, reverseScrollY: false, tap: true, drag: true, edgeMove: false, edgeRangePercent: 10, verticalScroll: 'doubleTap', horizontal: 'navigate', reverseNavigation: false });
+
+export function normalizeGestureSettings(value = {}) {
+  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const settings = { ...defaultSettings, ...source };
+  for (const key of ['reverseScrollX', 'reverseScrollY']) {
+    settings[key] = typeof source[key] === 'boolean' ? source[key] : source.natural === false;
+  }
+  delete settings.natural;
+  return settings;
+}
+
+export function normalizeEdgeRangePercent(value) {
+  return Number.isFinite(value) ? Math.max(5, Math.min(30, Math.round(value / 5) * 5)) : defaultSettings.edgeRangePercent;
+}
+
+export class GestureMachine {
+  constructor(emit, settings = {}, timers = {}) {
+    this.emit = emit;
+    this.settings = normalizeGestureSettings(settings);
+    this.now = timers.now || (() => performance.now());
+    this.schedule = timers.setTimeout || ((fn, delay) => setTimeout(fn, delay));
+    this.unschedule = timers.clearTimeout || (id => clearTimeout(id));
+    this.points = new Map();
+    this.mode = 'idle'; this.timer = null;
+    this.bounds = null; this.edge = null; this.edgeTimer = null; this.edgeState = 'idle'; this.edgeLatched = false; this.history = [];
+  }
+  clearTimer() { if (this.timer !== null) this.unschedule(this.timer); this.timer = null; }
+  scrollDirection(axis) { return this.settings[axis === 'x' ? 'reverseScrollX' : 'reverseScrollY'] ? -1 : 1; }
+  setBounds(bounds) {
+    const next = bounds && ['left', 'top', 'width', 'height'].every(key => Number.isFinite(bounds[key])) && bounds.width > 0 && bounds.height > 0
+      ? { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } : null;
+    if (JSON.stringify(next) === JSON.stringify(this.bounds)) return;
+    this.cancel(); this.bounds = next;
+  }
+  edgePosition(x, y, margin = 0) {
+    if (!this.bounds) return null;
+    const { left, top, width, height } = this.bounds;
+    const band = Math.min(width, height) * normalizeEdgeRangePercent(this.settings.edgeRangePercent) / 100 + margin;
+    return { outside: x < left || y < top || x > left + width || y > top + height, left: x <= left + band, right: x >= left + width - band, top: y <= top + band, bottom: y >= top + height - band };
+  }
+  edgeReturnTolerance() {
+    const shortSide = this.bounds ? Math.min(this.bounds.width, this.bounds.height) : 0;
+    return Math.max(24, Math.min(48, shortSide * 0.06));
+  }
+  edgeProjection(side, point) {
+    return side === 'left' ? -point.x : side === 'right' ? point.x : side === 'top' ? -point.y : point.y;
+  }
+  setEdgeState(state) {
+    if (state === this.edgeState) return;
+    this.edgeState = state; this.onEdgeState?.(state);
+  }
+  stopEdge(state = 'idle', latch = false) {
+    if (this.edgeTimer !== null) this.unschedule(this.edgeTimer);
+    this.edgeTimer = null; this.edge = null;
+    if (latch) this.edgeLatched = true;
+    this.setEdgeState(state);
+  }
+  edgeValid(edge) {
+    return this.edge === edge && this.settings.edgeMove === true && ['move', 'scrollX', 'scrollY'].includes(this.mode) && this.points.size === 1 && this.points.has(edge.id);
+  }
+  edgeTick(edge) {
+    this.edgeTimer = null;
+    if (!this.edgeValid(edge)) { this.stopEdge(); return; }
+    const now = this.now(), elapsed = now - edge.started, gap = now - edge.lastTick;
+    if (gap > 250 || gap < 0) { this.stopEdge('limited', true); return; }
+    const sensitivity = Math.max(0.4, Math.min(4, Number(this.settings.sensitivity) || 1.4));
+    const multiplier = edge.operation === 'scroll' ? Math.max(0.5, Math.min(4, Number(this.settings.scrollSpeed) || 1.5)) : sensitivity;
+    const speed = Math.min(900, (150 + 350 * Math.min(1, elapsed / 500)) * multiplier);
+    const step = Math.min(32, gap) * speed / 1000;
+    edge.remainderX += edge.x * step; edge.remainderY += edge.y * step;
+    const x = Math.trunc(edge.remainderX), y = Math.trunc(edge.remainderY);
+    edge.remainderX -= x; edge.remainderY -= y; edge.lastTick = now;
+    if (x || y) {
+      if (edge.operation === 'scroll') {
+        this.emit({ op: 'scroll', x: edge.axis === 'x' ? -x * this.scrollDirection('x') : 0, y: edge.axis === 'y' ? y * this.scrollDirection('y') : 0 });
+      }
+      else this.emit({ op: 'move', x, y });
+    }
+    if (this.edgeValid(edge)) this.edgeTimer = this.schedule(() => this.edgeTick(edge), 16);
+  }
+  waitForEdge(edge) {
+    if (this.edgeTimer !== null) this.unschedule(this.edgeTimer);
+    edge.requested = this.now();
+    this.edge = edge; this.setEdgeState('waiting');
+    this.edgeTimer = this.schedule(() => {
+      this.edgeTimer = null;
+      if (!this.edgeValid(edge)) { this.stopEdge(); return; }
+      if (this.now() - edge.requested > 400) { this.stopEdge('limited', true); return; }
+      edge.started = this.now(); edge.lastTick = edge.started; this.setEdgeState('active');
+      if (this.edgeValid(edge)) this.edgeTimer = this.schedule(() => this.edgeTick(edge), 16);
+    }, 150);
+  }
+  updateEdge(id, point, dx, dy) {
+    if (!this.settings.edgeMove || !['move', 'scrollX', 'scrollY'].includes(this.mode) || !this.bounds) { this.stopEdge(); return; }
+    const tolerance = this.edgeReturnTolerance();
+    const position = this.edgePosition(point.x, point.y, this.edge ? tolerance : 0);
+    if (position.outside) { this.stopEdge('idle', true); return; }
+    if (this.edge) {
+      const edge = this.edge;
+      const projection = this.edgeProjection(edge.side, point);
+      edge.peak = Math.max(edge.peak, projection);
+      if (!position[edge.side] || edge.peak - projection > tolerance) {
+        this.stopEdge('idle', true); this.history = [];
+        const triggerPosition = this.edgePosition(point.x, point.y);
+        this.edgeLatched = triggerPosition.left || triggerPosition.right || triggerPosition.top || triggerPosition.bottom;
+      }
+      return;
+    }
+    if (!(position.left || position.right || position.top || position.bottom)) {
+      this.edgeLatched = false; this.stopEdge(); return;
+    }
+    if (this.edgeLatched || (!dx && !dy)) return;
+    const now = this.now();
+    const recent = this.history.filter(sample => now - sample.at <= 600);
+    const totalX = recent.reduce((sum, sample) => sum + sample.x, 0), totalY = recent.reduce((sum, sample) => sum + sample.y, 0);
+    const length = Math.hypot(totalX, totalY);
+    if (length < 8) return;
+    const x = totalX / length, y = totalY / length;
+    const axis = this.mode === 'scrollY' ? 'y' : this.mode === 'scrollX' ? 'x' : null;
+    const candidates = [['left', -x, 'x'], ['right', x, 'x'], ['top', -y, 'y'], ['bottom', y, 'y']]
+      .filter(([side, outward, sideAxis]) => position[side] && outward > 0.25 && (!axis || sideAxis === axis))
+      .sort((a, b) => b[1] - a[1]);
+    if (!candidates.length) return;
+    const side = candidates[0][0];
+    this.waitForEdge({ id, x: axis === 'y' ? 0 : x, y: axis === 'x' ? 0 : y, axis, side, peak: this.edgeProjection(side, point), operation: axis ? 'scroll' : 'move', remainderX: 0, remainderY: 0 });
+  }
+  down(id, x, y) {
+    if (this.points.has(id)) return;
+    this.stopEdge();
+    this.points.set(id, { x, y, startX: x, startY: y });
+    if (this.points.size === 1 && this.mode === 'idle') {
+      this.history = []; this.edgeLatched = false;
+      const now = this.now(), previousTap = this.previousTap;
+      const canScrollFromTap = this.settings.tap && this.settings.verticalScroll !== 'twoFinger' && previousTap && now - previousTap.at <= 350 && Math.hypot(x - previousTap.x, y - previousTap.y) <= 48;
+      this.previousTap = null;
+      this.mode = canScrollFromTap ? 'doubleTapPending' : 'pending'; this.started = now;
+      if (this.settings.drag && !canScrollFromTap) this.timer = this.schedule(() => {
+        this.timer = null;
+        if (this.mode === 'pending' && this.points.size === 1) {
+          this.mode = 'drag'; this.emit({ op: 'button', button: 'left', down: true });
+        }
+      }, 480);
+    } else if (this.points.size === 2 && this.mode !== 'blocked') {
+      this.clearTimer();
+      this.multiTapAllowed = this.mode === 'pending';
+      if (this.mode === 'drag') this.emit({ op: 'button', button: 'left', down: false });
+      this.mode = 'multiPending'; this.multiStarted = this.now();
+      for (const p of this.points.values()) { p.startX = p.x; p.startY = p.y; }
+      this.multiStart = this.centroid(); this.last = this.multiStart; this.multiMotion = 0;
+      this.startDistance = this.distance(); this.lastDistance = this.startDistance; this.zoomRemainder = 0; this.firstMultiMotionAt = null;
+    } else if (this.points.size > 2) {
+      this.clearTimer();
+      if (this.mode === 'drag') this.emit({ op: 'button', button: 'left', down: false });
+      this.mode = 'blocked';
+    }
+  }
+  centroid() {
+    const values = [...this.points.values()];
+    return { x: values.reduce((sum, p) => sum + p.x, 0) / values.length, y: values.reduce((sum, p) => sum + p.y, 0) / values.length };
+  }
+  distance() { const [a, b] = this.points.values(); return Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)); }
+  move(id, x, y) {
+    const point = this.points.get(id);
+    if (!point) return;
+    const dx = x - point.x, dy = y - point.y;
+    point.x = x; point.y = y;
+    if (this.mode === 'blocked') return;
+    if (this.points.size === 1) {
+      const now = this.now();
+      this.history = this.history.filter(sample => now - sample.at <= 600);
+      const previous = this.history.at(-1);
+      if (previous && Math.hypot(dx, dy) >= 12 && dx * previous.x + dy * previous.y < 0) this.history = [];
+      if (dx || dy) this.history.push({ x: dx, y: dy, at: now });
+      let movement;
+      if (this.mode === 'doubleTapPending') {
+        const totalX = x - point.startX, totalY = y - point.startY;
+        if (Math.abs(totalY) >= 12 && Math.abs(totalY) >= Math.abs(totalX) * 1.35) {
+          this.clearTimer(); this.mode = 'scrollY'; this.last = { x, y };
+          this.onScrollStart?.('vertical');
+          movement = { op: 'scroll', x: 0, y: totalY * this.settings.scrollSpeed * this.scrollDirection('y') };
+        } else if (Math.abs(totalX) >= 12 && Math.abs(totalX) >= Math.abs(totalY) * 1.35) {
+          this.clearTimer(); this.mode = 'scrollX'; this.last = { x, y };
+          this.onScrollStart?.('horizontal');
+          movement = { op: 'scroll', x: -totalX * this.settings.scrollSpeed * this.scrollDirection('x'), y: 0 };
+        } else if (Math.abs(totalX) >= 12 || Math.hypot(totalX, totalY) >= 16) {
+          this.clearTimer(); this.mode = 'move';
+          movement = { op: 'move', x: totalX * this.settings.sensitivity, y: totalY * this.settings.sensitivity };
+        }
+      } else if (this.mode === 'scrollY') {
+        movement = { op: 'scroll', x: 0, y: dy * this.settings.scrollSpeed * this.scrollDirection('y') };
+      } else if (this.mode === 'scrollX') {
+        movement = { op: 'scroll', x: -dx * this.settings.scrollSpeed * this.scrollDirection('x'), y: 0 };
+      }
+      if (this.mode === 'pending' && Math.hypot(x - point.startX, y - point.startY) >= 5) {
+        this.clearTimer(); this.mode = 'move';
+        movement = { op: 'move', x: (x - point.startX) * this.settings.sensitivity, y: (y - point.startY) * this.settings.sensitivity };
+      } else if (!movement && (this.mode === 'move' || this.mode === 'drag')) {
+        movement = { op: 'move', x: dx * this.settings.sensitivity, y: dy * this.settings.sensitivity };
+      }
+      this.updateEdge(id, point, dx, dy);
+      if (this.edgeState === 'active') movement = null;
+      if (movement) this.emit(movement);
+      return;
+    }
+    if (this.points.size !== 2) return;
+    this.multiMotion = Math.max(this.multiMotion, ...[...this.points.values()].map(p => Math.hypot(p.x - p.startX, p.y - p.startY)));
+    const center = this.centroid();
+    const distance = this.distance();
+    const totalX = center.x - this.multiStart.x, totalY = center.y - this.multiStart.y;
+    if (this.mode === 'multiPending') {
+      const ax = Math.abs(totalX), ay = Math.abs(totalY);
+      if (this.multiMotion >= 3) this.firstMultiMotionAt ??= this.now();
+      const bothMoved = [...this.points.values()].every(p => Math.hypot(p.x - p.startX, p.y - p.startY) >= 3);
+      if (!bothMoved && (this.firstMultiMotionAt === null || this.now() - this.firstMultiMotionAt < 40)) return;
+      if (Math.abs(distance - this.startDistance) >= Math.max(12, this.startDistance * 0.12) && Math.abs(distance - this.startDistance) > Math.hypot(totalX, totalY) * 1.6) {
+        this.mode = 'zoom'; this.lastDistance = this.startDistance;
+      } else if (Math.max(ax, ay) >= 8 && (Math.max(ax, ay) > Math.min(ax, ay) * 1.4 || Math.max(ax, ay) > 18)) {
+        this.mode = ax > ay ? (this.settings.horizontal === 'navigate' ? 'navigate' : 'scrollX') : this.settings.verticalScroll === 'doubleTap' ? 'blocked' : 'scrollY';
+        this.last = this.multiStart;
+        if (this.mode === 'scrollY' || this.mode === 'scrollX') this.onScrollStart?.(this.mode === 'scrollY' ? 'vertical' : 'horizontal');
+      }
+    }
+    if (this.mode === 'zoom') {
+      this.zoomRemainder += Math.log(distance / this.lastDistance) * this.settings.zoomSpeed;
+      this.lastDistance = distance;
+      const steps = Math.max(-6, Math.min(6, Math.trunc(this.zoomRemainder / 0.12)));
+      if (steps) { this.zoomRemainder -= steps * 0.12; this.emit({ op: 'zoom', steps }); }
+    }
+    if (this.mode === 'scrollY' || this.mode === 'scrollX') {
+      this.emit({ op: 'scroll', x: this.mode === 'scrollX' ? -(center.x - this.last.x) * this.settings.scrollSpeed * this.scrollDirection('x') : 0, y: this.mode === 'scrollY' ? (center.y - this.last.y) * this.settings.scrollSpeed * this.scrollDirection('y') : 0 });
+    }
+    if (this.mode !== 'multiPending') this.last = center;
+  }
+  up(id, x, y) {
+    if (!this.points.has(id)) return;
+    this.move(id, x, y);
+    this.stopEdge();
+    this.clearTimer();
+    if (this.points.size === 2) {
+      if (this.mode === 'multiPending' && this.multiTapAllowed && this.now() - this.multiStarted < 320 && this.multiMotion < 8 && this.settings.tap) this.emit({ op: 'click', button: 'right' });
+      if (this.mode === 'navigate') {
+        const center = this.centroid();
+        const dx = center.x - this.multiStart.x, dy = center.y - this.multiStart.y;
+        if (Math.abs(dx) >= 65 && Math.abs(dy) <= Math.max(24, Math.abs(dx) * 0.4)) {
+          const back = this.settings.reverseNavigation ? dx > 0 : dx < 0;
+          this.emit({ op: 'shortcut', name: back ? 'back' : 'forward' });
+        }
+      }
+      this.mode = 'blocked';
+    } else if (this.points.size === 1) {
+      if (this.mode === 'drag') this.emit({ op: 'button', button: 'left', down: false });
+      if (['pending', 'doubleTapPending'].includes(this.mode) && this.now() - this.started < 320 && this.settings.tap) {
+        this.emit({ op: 'click', button: 'left' });
+        this.previousTap = { at: this.now(), x, y };
+      }
+    }
+    this.points.delete(id);
+    if (!this.points.size) this.mode = 'idle';
+  }
+  cancel() {
+    this.clearTimer();
+    this.stopEdge(); this.history = []; this.edgeLatched = false;
+    if (this.mode === 'drag') this.emit({ op: 'button', button: 'left', down: false });
+    this.points.clear(); this.mode = 'idle'; this.previousTap = null;
+  }
+}

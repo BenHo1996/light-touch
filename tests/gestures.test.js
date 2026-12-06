@@ -1,0 +1,193 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { GestureMachine, normalizeGestureSettings } from '../public/gestures.js';
+function setup(settings) {
+  let now = 0, nextTimer = 0; const timers = new Map(), events = [];
+  const machine = new GestureMachine(event => events.push(event), settings, {
+    now: () => now,
+    setTimeout: (fn, delay) => { const id = ++nextTimer; timers.set(id, { fn, at: now + delay }); return id; },
+    clearTimeout: id => timers.delete(id)
+  });
+  function advance(ms) {
+    const target = now + ms;
+    while (true) {
+      const due = [...timers].filter(([, timer]) => timer.at <= target).sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+      if (!due) break;
+      const [id, timer] = due; timers.delete(id); now = timer.at; timer.fn();
+    }
+    now = target;
+  }
+  return { g: machine, events, tick: advance, advance };
+}
+test('单指轻点、连续轻点双击与移动阈值', () => {
+  const { g, events } = setup({ sensitivity: 2 });
+  g.down(1, 10, 10); g.up(1, 11, 10); g.down(2, 11, 10); g.up(2, 11, 10);
+  assert.deepEqual(events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
+  events.length = 0; const machine = setup({ sensitivity: 2 }); machine.advance(400); machine.g.down(1, 10, 10); machine.g.move(1, 20, 12); machine.g.up(1, 20, 12); assert.equal(machine.events.length, 2); assert.equal(machine.events[0].op, 'move'); assert.equal(machine.events[0].x, 20); assert.ok(machine.events.every(e => e.op !== 'click'));
+});
+
+test('双击后第二次按住上下滑动滚动并且只触发一次震动反馈', () => {
+  const { g, events, advance } = setup({ scrollSpeed: 2 }); const feedback = [];
+  g.onScrollStart = axis => feedback.push(axis);
+  g.down(1, 150, 200); g.up(1, 150, 200); advance(100);
+  g.down(2, 150, 200); g.move(2, 151, 178); g.move(2, 152, 168); g.move(2, 155, 150); g.up(2, 155, 150);
+  assert.equal(g.mode, 'idle'); assert.deepEqual(feedback, ['vertical']);
+  assert.deepEqual(events.filter(event => event.op === 'click'), [{ op: 'click', button: 'left' }]);
+  assert.ok(events.some(event => event.op === 'scroll' && event.x === 0 && event.y < 0));
+  assert.ok(events.every(event => event.op !== 'move'));
+});
+
+test('双击后左右滑动滚动横向内容并服从自然滚动方向', () => {
+  for (const [natural, sign] of [[true, -1], [false, 1]]) {
+    const { g, events, advance } = setup({ natural }); const feedback = [];
+    g.onScrollStart = axis => feedback.push(axis);
+    g.down(1, 100, 100); g.up(1, 100, 100); advance(120); g.down(2, 100, 100);
+    g.move(2, 122, 102); g.move(2, 146, 105); g.up(2, 146, 105);
+    assert.deepEqual(feedback, ['horizontal']);
+    assert.ok(events.some(event => event.op === 'scroll' && event.x * sign > 0 && event.y === 0));
+    assert.ok(events.every(event => event.op !== 'shortcut' && event.op !== 'move'));
+  }
+});
+
+for (const holdMs of [400, 1000, 5000]) {
+  test(`${holdMs}ms后第二次按住再向四个方向滑动只滚动`, async t => {
+    for (const [name, dx, dy, axis, sign] of [
+      ['上', 0, -32, 'y', -1], ['下', 0, 32, 'y', 1], ['左', -32, 0, 'x', 1], ['右', 32, 0, 'x', -1]
+    ]) await t.test(name, () => {
+      const { g, events, advance } = setup(); const feedback = [];
+      g.onScrollStart = value => feedback.push(value);
+      g.down(1, 100, 100); g.up(1, 100, 100); advance(100); g.down(2, 100, 100);
+      advance(holdMs);
+      assert.ok(events.every(event => event.op !== 'button' && event.op !== 'move'), '按住期间不应按下鼠标或移动鼠标');
+      g.move(2, 100 + dx, 100 + dy);
+      assert.ok(events.some(event => event.op === 'scroll' && event[axis] * sign > 0), '滑动应产生对应方向的滚动');
+      assert.ok(events.every(event => event.op !== 'button' && event.op !== 'move'), '滚动时不应按下鼠标或移动鼠标');
+      g.up(2, 100 + dx, 100 + dy);
+      assert.deepEqual(feedback, [axis === 'y' ? 'vertical' : 'horizontal']);
+      assert.equal(events.filter(event => event.op === 'click').length, 1);
+    });
+  });
+}
+
+test('第二次按住后不滑动抬手不会产生额外点击', () => {
+  for (const holdMs of [400, 1000, 5000]) {
+    const { g, events, advance } = setup();
+    g.down(1, 100, 100); g.up(1, 100, 100); advance(100); g.down(2, 100, 100);
+    advance(holdMs); g.up(2, 100, 100);
+    assert.deepEqual(events.filter(event => event.op === 'click'), [{ op: 'click', button: 'left' }]);
+    assert.ok(events.every(event => event.op !== 'button' && event.op !== 'move'));
+  }
+});
+
+test('普通双击与单次长按拖动保持原有行为', () => {
+  const tap = setup();
+  tap.g.down(1, 10, 10); tap.g.up(1, 10, 10); tap.advance(100); tap.g.down(2, 10, 10); tap.g.up(2, 10, 10);
+  assert.deepEqual(tap.events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
+
+  const drag = setup();
+  drag.g.down(1, 10, 10); drag.advance(480); drag.g.move(1, 20, 10); drag.g.up(1, 20, 10);
+  assert.deepEqual(drag.events.filter(event => event.op === 'button').map(event => event.down), [true, false]);
+  assert.ok(drag.events.some(event => event.op === 'move'));
+  assert.ok(drag.events.every(event => event.op !== 'click'));
+});
+
+test('取消或加入多指后按住计时器不会残留', () => {
+  const cancelled = setup();
+  cancelled.g.down(1, 100, 100); cancelled.g.up(1, 100, 100); cancelled.advance(100); cancelled.g.down(2, 100, 100);
+  cancelled.g.cancel(); cancelled.advance(5000);
+  assert.equal(cancelled.g.mode, 'idle');
+  assert.deepEqual(cancelled.events, [{ op: 'click', button: 'left' }]);
+
+  const multi = setup();
+  multi.g.down(1, 100, 100); multi.g.up(1, 100, 100); multi.advance(100); multi.g.down(2, 100, 100); multi.g.down(3, 130, 100);
+  multi.advance(5000); multi.g.move(2, 100, 130); multi.g.move(3, 130, 130); multi.g.up(2, 100, 130); multi.g.up(3, 130, 130);
+  assert.equal(multi.g.mode, 'idle');
+  assert.deepEqual(multi.events, [{ op: 'click', button: 'left' }]);
+});
+
+test('滚动反向设置分别保存并兼容已有自然滚动设置', () => {
+  for (const source of [{}, { natural: true }, null]) {
+    const settings = normalizeGestureSettings(source);
+    assert.equal(settings.reverseScrollX, false); assert.equal(settings.reverseScrollY, false);
+    assert.equal('natural' in settings, false);
+  }
+  const legacy = normalizeGestureSettings({ natural: false, sensitivity: 2 });
+  assert.equal(legacy.reverseScrollX, true); assert.equal(legacy.reverseScrollY, true); assert.equal(legacy.sensitivity, 2);
+  const mixed = normalizeGestureSettings({ natural: false, reverseScrollX: false, reverseScrollY: true });
+  assert.equal(mixed.reverseScrollX, false); assert.equal(mixed.reverseScrollY, true);
+});
+
+test('单指和双指滚动的水平与垂直反向互不影响', () => {
+  for (const reverseScrollX of [false, true]) for (const reverseScrollY of [false, true]) {
+    for (const axis of ['x', 'y']) for (const twoFinger of [false, true]) {
+      const { g, events, advance } = setup({ reverseScrollX, reverseScrollY, verticalScroll: 'both', horizontal: 'scroll', scrollSpeed: 1 });
+      if (twoFinger) {
+        g.down(1, 80, 100); g.down(2, 140, 100);
+        g.move(1, axis === 'x' ? 120 : 80, axis === 'y' ? 140 : 100);
+        g.move(2, axis === 'x' ? 180 : 140, axis === 'y' ? 140 : 100);
+      } else {
+        g.down(1, 100, 100); g.up(1, 100, 100); advance(100); g.down(2, 100, 100);
+        advance(1000); g.move(2, axis === 'x' ? 140 : 100, axis === 'y' ? 140 : 100);
+        g.move(2, axis === 'x' ? 150 : 100, axis === 'y' ? 150 : 100);
+      }
+      const reverse = axis === 'x' ? reverseScrollX : reverseScrollY;
+      const sign = (axis === 'x' ? -1 : 1) * (reverse ? -1 : 1);
+      const scrolls = events.filter(event => event.op === 'scroll' && event[axis] !== 0);
+      assert.ok(scrolls.length > 0);
+      assert.ok(scrolls.every(event => event[axis] * sign > 0 && event[axis === 'x' ? 'y' : 'x'] === 0));
+      assert.ok(events.every(event => !['move', 'button', 'zoom', 'shortcut'].includes(event.op)));
+      g.cancel();
+    }
+  }
+});
+
+test('垂直滚动设为双指时，单指双击拖动保持鼠标移动，双指滚动仍可用', () => {
+  const { g, events, advance } = setup({ verticalScroll: 'twoFinger' }); const feedback = [];
+  g.onScrollStart = axis => feedback.push(axis);
+  g.down(1, 100, 100); g.up(1, 100, 100); advance(100); g.down(2, 100, 100); g.move(2, 100, 80); g.up(2, 100, 80);
+  assert.ok(events.some(event => event.op === 'move'));
+  assert.ok(events.every(event => event.op !== 'scroll'));
+  g.down(3, 40, 80); g.down(4, 80, 80); g.move(3, 40, 95); g.move(4, 80, 95); g.up(3, 40, 95); g.up(4, 80, 95);
+  assert.ok(events.some(event => event.op === 'scroll' && event.y > 0));
+  assert.deepEqual(feedback, ['vertical']);
+});
+test('长按拖动、取消和单指进入双指会释放鼠标', () => {
+  const f = setup(); f.g.down(1, 0, 0); f.tick(500); f.g.move(1, 10, 0); f.g.up(1, 10, 0);
+  assert.deepEqual(f.events.filter(e => e.op === 'button').map(e => e.down), [true, false]);
+  f.events.length = 0; f.g.down(1, 0, 0); f.tick(500); f.g.down(2, 20, 0); assert.deepEqual(f.events.map(e => e.down), [true, false]); f.g.cancel();
+  f.events.length = 0; f.g.down(1, 0, 0); f.tick(500); f.g.cancel(); assert.deepEqual(f.events.map(e => e.down), [true, false]);
+});
+test('双指轻点右键，剩余手指不能移动或点击', () => {
+  const { g, events } = setup(); g.down(1, 10, 10); g.down(2, 30, 10); g.up(2, 30, 10); g.move(1, 100, 100); g.up(1, 100, 100);
+  assert.deepEqual(events, [{ op: 'click', button: 'right' }]);
+});
+test('双指纵向滚动方向锁定，横向移动不会误发导航', () => {
+  const { g, events } = setup({ verticalScroll: 'both' }); g.down(1, 0, 0); g.down(2, 30, 0); g.move(1, 0, 30); g.move(2, 30, 30); g.move(1, 100, 35); g.move(2, 130, 35); g.up(1, 100, 35); g.up(2, 130, 35);
+  assert.ok(events.some(e => e.op === 'scroll' && e.y > 0)); assert.ok(events.every(e => e.op === 'scroll' && e.x === 0));
+});
+test('横向导航只在足够位移时触发一次，支持反向和水平滚动', () => {
+  for (const [settings, expected] of [[{}, 'back'], [{ reverseNavigation: true }, 'forward']]) {
+    const { g, events } = setup(settings); g.down(1, 180, 0); g.down(2, 210, 0); g.move(1, 90, 0); g.move(2, 120, 0); g.up(1, 90, 0); g.up(2, 120, 0); assert.deepEqual(events, [{ op: 'shortcut', name: expected }]);
+  }
+  const { g, events } = setup({ horizontal: 'scroll' }); g.down(1, 0, 0); g.down(2, 20, 0); g.move(1, 20, 0); g.move(2, 40, 0); g.up(1, 20, 0); g.up(2, 40, 0); assert.ok(events.some(e => e.op === 'scroll' && e.x !== 0)); assert.ok(events.every(e => e.op !== 'shortcut'));
+});
+test('点击与长按开关、三指中断以及双指转换不产生额外点击', () => {
+  const { g, events } = setup({ tap: false, drag: false }); g.down(1, 0, 0); g.up(1, 0, 0); assert.equal(events.length, 0);
+  g.down(1, 0, 0); g.move(1, 10, 0); events.length = 0; g.down(2, 30, 0); g.down(3, 40, 0); g.up(3, 40, 0); g.up(2, 30, 0); g.up(1, 10, 0); assert.equal(events.length, 0); assert.equal(g.mode, 'idle');
+});
+
+test('双指张开放大、捏合缩小，锁定缩放后不产生滚动导航或点击', () => {
+  for (const out of [true, false]) {
+    const { g, events } = setup(); g.down(1, out ? 80 : 20, 100); g.down(2, out ? 120 : 180, 100);
+    g.move(1, out ? 40 : 70, 100); assert.equal(events.length, 0);
+    g.move(2, out ? 160 : 130, 100); g.up(1, out ? 40 : 70, 100); g.move(2, 200, 180); g.up(2, 200, 180);
+    assert.ok(events.length > 0); assert.ok(events.every(e => e.op === 'zoom' && (out ? e.steps > 0 : e.steps < 0)));
+  }
+});
+
+test('双指平移的异步事件不被识别为捏合，滚动锁定后不切换缩放', () => {
+  const { g, events } = setup({ horizontal: 'scroll' }); g.down(1, 20, 50); g.down(2, 100, 50);
+  g.move(1, 60, 50); g.move(2, 140, 50); assert.equal(g.mode, 'scrollX');
+  g.move(1, 10, 50); g.move(2, 190, 50); g.up(1, 10, 50); g.up(2, 190, 50);
+  assert.ok(events.length > 0); assert.ok(events.every(e => e.op === 'scroll'));
+});
