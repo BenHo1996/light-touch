@@ -150,15 +150,24 @@ try {
     const x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2);
     const touch = (type, points = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, x, y]) => ({ id, x, y })) });
     const start = haptics.length;
+    const eventsStart = a.bridge.events.length;
+    const buttonDowns = button => a.bridge.events.filter(event => event.op === 'button' && event.button === button && event.down).length;
+    const leftBefore = buttonDowns('left'), rightBefore = buttonDowns('right');
     await touch('touchStart', [[1, x, y]]); await touch('touchEnd'); await waitFor(() => haptics.length === start + 1);
+    await waitFor(() => buttonDowns('left') === leftBefore + 1);
     await new Promise(resolve => setTimeout(resolve, 400));
     await touch('touchStart', [[2, x - 20, y], [3, x + 20, y]]); await touch('touchEnd'); await waitFor(() => haptics.length === start + 2);
+    await waitFor(() => buttonDowns('right') === rightBefore + 1);
     await new Promise(resolve => setTimeout(resolve, 400));
     await touch('touchStart', [[4, x, y]]); await touch('touchEnd');
     await touch('touchStart', [[5, x, y]]); await touch('touchMove', [[5, x, y - 30]]);
-    await waitFor(() => haptics.length === start + 4);
+    await waitFor(() => haptics.length === start + 3);
     await touch('touchMove', [[5, x, y - 45]]); await touch('touchEnd');
-    await new Promise(resolve => setTimeout(resolve, 100)); assert.equal(haptics.length, start + 4);
+    await waitFor(() => a.bridge.events.slice(eventsStart).some(event => event.op === 'scroll'));
+    await new Promise(resolve => setTimeout(resolve, 400));
+    assert.equal(haptics.length, start + 3);
+    assert.equal(buttonDowns('left'), leftBefore + 1);
+    assert.equal(buttonDowns('right'), rightBefore + 1);
     await cdp.detach();
   });
   await check('安卓消息桥接中边缘停留产生连续移动，后台立即停止，设置通过原生存储保存', async () => {

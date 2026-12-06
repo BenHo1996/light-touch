@@ -9,6 +9,7 @@
 | `npm test` | 单元、服务接口、权限、手势和资源一致性 |
 | `npm run test:edge-browser` | 浏览器中的边缘移动和向量转向 |
 | `npm run test:drag-browser` | 拖拽加速、四周边缘转向和左键释放 |
+| `npm run test:deferred-tap-browser` | 350 毫秒点击确认、双击滚动、长按拖拽和暂存点击取消 |
 | `npm run test:compact-layout` | 手机横竖屏布局 |
 | `npm run test:android-client` | 模拟 Android 原生接口的网页交互 |
 | `npm run test:apk` | 已构建 APK 的安装版本和本地资源 |

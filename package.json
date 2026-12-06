@@ -15,6 +15,7 @@
     "test:browser": "node tests/browser.mjs",
     "test:edge-browser": "node tests/edge-browser.mjs",
     "test:drag-browser": "node tests/drag-browser.mjs",
+    "test:deferred-tap-browser": "node tests/deferred-tap-browser.mjs",
     "test:edge-settings": "node tests/edge-settings-browser.mjs",
     "test:android-client": "node tests/android-client.mjs",
     "test:media": "node --test tests/media.test.js tests/input.test.js tests/connection.test.js tests/release.test.js",

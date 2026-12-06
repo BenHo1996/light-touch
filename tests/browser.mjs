@@ -36,15 +36,38 @@ try {
   const box = await page.locator('#touchpad').boundingBox();
   const x = Math.round(box.x + box.width * 0.4), y = Math.round(box.y + box.height * 0.4);
   const touch = async (type, points) => { await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, px, py]) => ({ id, x: px, y: py, radiusX: 2, radiusY: 2, force: 1 })) }); await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))); };
+  const setVerticalScroll = async value => {
+    await page.click('#settings-open'); await page.selectOption('[name=verticalScroll]', value);
+    await page.locator('#settings-dialog [data-close]').click();
+    await page.waitForFunction(expected => JSON.parse(localStorage.getItem('lan-touchpad.settings.v1'))?.verticalScroll === expected, value);
+    await page.waitForFunction(() => !document.querySelector('#settings-dialog').open);
+  };
   await check('触摸事件执行单击、双击、移动、右键、滚动与长按拖动', async () => {
     const before = a.bridge.events.length;
-    await page.touchscreen.tap(x, y); await page.touchscreen.tap(x, y); await page.touchscreen.tap(x, y);
+    const leftDowns = () => a.bridge.events.slice(before).filter(event => event.op === 'button' && event.button === 'left' && event.down).length;
+    const rightDowns = () => a.bridge.events.slice(before).filter(event => event.op === 'button' && event.button === 'right' && event.down).length;
+    await page.touchscreen.tap(x, y); await waitFor(() => leftDowns() === 1);
+    await page.touchscreen.tap(x, y); await page.touchscreen.tap(x, y); await waitFor(() => leftDowns() === 3);
     await touch('touchStart', [[1, x, y]]); await touch('touchMove', [[1, x + 25, y + 8]]); await touch('touchEnd', []);
-    await touch('touchStart', [[1, x, y], [2, x + 40, y]]); await touch('touchEnd', []);
-    await touch('touchStart', [[1, x, y], [2, x + 40, y]]); await touch('touchMove', [[1, x, y + 45], [2, x + 40, y + 45]]); await touch('touchEnd', []);
+    await touch('touchStart', [[1, x, y], [2, x + 40, y]]); await touch('touchEnd', []); await waitFor(() => rightDowns() === 1);
+    await touch('touchStart', [[1, x, y]]); await touch('touchEnd', []);
+    await touch('touchStart', [[1, x, y]]); await touch('touchMove', [[1, x, y + 45]]); await touch('touchEnd', []);
     await touch('touchStart', [[1, x, y]]); await new Promise(resolve => setTimeout(resolve, 530)); await touch('touchMove', [[1, x + 30, y + 10]]); await touch('touchEnd', []);
     await waitFor(() => a.bridge.events.slice(before).some(e => e.op === 'move') && a.bridge.events.slice(before).some(e => e.op === 'scroll'));
-    const events = a.bridge.events.slice(before); assert.ok(events.some(e => e.op === 'move')); assert.ok(events.some(e => e.op === 'scroll')); assert.ok(events.filter(e => e.op === 'button' && e.button === 'left' && e.down).length >= 4);
+    await waitFor(() => leftDowns() === 4);
+    const events = a.bridge.events.slice(before); assert.ok(events.some(e => e.op === 'move')); assert.ok(events.some(e => e.op === 'scroll')); assert.equal(leftDowns(), 4); assert.equal(rightDowns(), 1);
+  });
+  await check('both模式下双指纵向滑动仅发送滚动', async () => {
+    await setVerticalScroll('both');
+    try {
+      const before = a.bridge.events.length;
+      await touch('touchStart', [[1, x, y], [2, x + 40, y]]);
+      await touch('touchMove', [[1, x, y + 45], [2, x + 40, y + 45]]); await touch('touchEnd', []);
+      await waitFor(() => a.bridge.events.slice(before).some(event => event.op === 'scroll'));
+      const events = a.bridge.events.slice(before);
+      assert.ok(events.some(event => event.op === 'scroll' && event.x === 0 && event.y > 0));
+      assert.equal(events.filter(event => event.op === 'button').length, 0);
+    } finally { await setVerticalScroll('doubleTap'); }
   });
   await check('双指张开和捏合仅发送缩放，不混入右键、滚动或导航', async () => {
     for (const expand of [true, false]) {

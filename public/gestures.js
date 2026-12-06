@@ -2,6 +2,7 @@ export const defaultSettings = Object.freeze({ sensitivity: 1.4, pointerAccelera
 
 const pointerAccelerationProfile = { slowSpeed: 0.12, fullSpeed: 1.2, maxGain: 2.5, pauseMs: 120, sampleFloorMs: 8, riseMs: 40, fallMs: 24 };
 const edgeSteeringProfile = Object.freeze({ threshold: 3, referenceSpeed: 0.18, maxRatio: Math.sqrt(3), sampleWindowMs: 64, smoothingMs: 24, holdMs: 32, settleMs: 96 });
+const tapProfile = Object.freeze({ intervalMs: 350, durationMs: 320, range: 48 });
 
 export function normalizeGestureSettings(value = {}) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -30,10 +31,30 @@ export class GestureMachine {
     this.unschedule = timers.clearTimeout || (id => clearTimeout(id));
     this.points = new Map();
     this.mode = 'idle'; this.timer = null;
+    this.pendingTap = null; this.tapTimer = null;
     this.bounds = null; this.edge = null; this.edgeTimer = null; this.edgeState = 'idle'; this.edgeLatched = false; this.history = [];
     this.resetPointerMotion();
   }
   clearTimer() { if (this.timer !== null) this.unschedule(this.timer); this.timer = null; }
+  clearPendingTap() {
+    if (this.tapTimer !== null) this.unschedule(this.tapTimer);
+    this.tapTimer = null; this.pendingTap = null;
+  }
+  sendPendingTap() {
+    const tap = this.pendingTap;
+    this.clearPendingTap();
+    if (tap && this.settings.tap) this.emit({ op: 'click', button: 'left' });
+  }
+  deferTap(x, y) {
+    this.clearPendingTap();
+    const tap = { at: this.now(), x, y };
+    this.pendingTap = tap;
+    this.tapTimer = this.schedule(() => {
+      if (this.pendingTap !== tap) return;
+      if (this.mode !== 'idle' || this.points.size) { this.clearPendingTap(); return; }
+      this.sendPendingTap();
+    }, tapProfile.intervalMs);
+  }
   resetPointerMotion(at = this.now()) { this.pointerMotion = { at, x: 0, y: 0, gain: 1 }; }
   pointerMultiplier(dx, dy, at) {
     if (!dx && !dy) return 1;
@@ -239,9 +260,9 @@ export class GestureMachine {
     this.points.set(id, { x, y, startX: x, startY: y });
     if (this.points.size === 1 && this.mode === 'idle') {
       this.history = []; this.edgeLatched = false;
-      const now = this.now(), previousTap = this.previousTap;
-      const canScrollFromTap = this.settings.tap && this.settings.verticalScroll !== 'twoFinger' && previousTap && now - previousTap.at <= 350 && Math.hypot(x - previousTap.x, y - previousTap.y) <= 48;
-      this.previousTap = null;
+      const now = this.now(), previousTap = this.pendingTap;
+      const canScrollFromTap = this.settings.tap && this.settings.verticalScroll !== 'twoFinger' && previousTap && now - previousTap.at < tapProfile.intervalMs && Math.hypot(x - previousTap.x, y - previousTap.y) <= tapProfile.range;
+      if (canScrollFromTap) this.clearPendingTap(); else this.sendPendingTap();
       this.mode = canScrollFromTap ? 'doubleTapPending' : 'pending'; this.started = now;
       if (this.settings.drag && !canScrollFromTap) this.timer = this.schedule(() => {
         this.timer = null;
@@ -250,6 +271,7 @@ export class GestureMachine {
         }
       }, 480);
     } else if (this.points.size === 2 && this.mode !== 'blocked') {
+      this.clearPendingTap();
       this.clearTimer();
       this.multiTapAllowed = this.mode === 'pending';
       if (this.mode === 'drag') this.emit({ op: 'button', button: 'left', down: false });
@@ -258,6 +280,7 @@ export class GestureMachine {
       this.multiStart = this.centroid(); this.last = this.multiStart; this.multiMotion = 0;
       this.startDistance = this.distance(); this.lastDistance = this.startDistance; this.zoomRemainder = 0; this.firstMultiMotionAt = null;
     } else if (this.points.size > 2) {
+      this.clearPendingTap();
       this.clearTimer();
       if (this.mode === 'drag') this.emit({ op: 'button', button: 'left', down: false });
       this.mode = 'blocked';
@@ -283,17 +306,13 @@ export class GestureMachine {
       let movement;
       if (this.mode === 'doubleTapPending') {
         const totalX = x - point.startX, totalY = y - point.startY;
-        if (Math.abs(totalY) >= 12 && Math.abs(totalY) >= Math.abs(totalX) * 1.35) {
-          this.clearTimer(); this.mode = 'scrollY'; this.last = { x, y };
-          this.onScrollStart?.('vertical');
+        const ax = Math.abs(totalX), ay = Math.abs(totalY);
+        let axis = ay >= 12 && ay >= ax * 1.35 ? 'y' : ax >= 12 && ax >= ay * 1.35 ? 'x' : null;
+        if (!axis && Math.hypot(totalX, totalY) >= 16) axis = ay >= ax ? 'y' : 'x';
+        if (axis) {
+          this.clearTimer(); this.mode = axis === 'y' ? 'scrollY' : 'scrollX'; this.last = { x, y };
+          this.onScrollStart?.(axis === 'y' ? 'vertical' : 'horizontal');
           movement = this.scrollCommand(totalX, totalY);
-        } else if (Math.abs(totalX) >= 12 && Math.abs(totalX) >= Math.abs(totalY) * 1.35) {
-          this.clearTimer(); this.mode = 'scrollX'; this.last = { x, y };
-          this.onScrollStart?.('horizontal');
-          movement = this.scrollCommand(totalX, totalY);
-        } else if (Math.abs(totalX) >= 12 || Math.hypot(totalX, totalY) >= 16) {
-          this.clearTimer(); this.mode = 'move';
-          movement = { op: 'move', x: totalX * this.settings.sensitivity, y: totalY * this.settings.sensitivity };
         }
       } else if (this.mode === 'scrollY' || this.mode === 'scrollX') {
         movement = this.scrollCommand(dx, dy);
@@ -358,18 +377,22 @@ export class GestureMachine {
       this.mode = 'blocked';
     } else if (this.points.size === 1) {
       if (this.mode === 'drag') this.emit({ op: 'button', button: 'left', down: false });
-      if (['pending', 'doubleTapPending'].includes(this.mode) && this.now() - this.started < 320 && this.settings.tap) {
-        this.emit({ op: 'click', button: 'left' });
-        this.previousTap = { at: this.now(), x, y };
+      if (['pending', 'doubleTapPending'].includes(this.mode) && this.now() - this.started < tapProfile.durationMs && this.settings.tap) {
+        if (this.mode === 'doubleTapPending') {
+          this.emit({ op: 'click', button: 'left' });
+          this.emit({ op: 'click', button: 'left' });
+        } else if (this.settings.verticalScroll !== 'twoFinger') this.deferTap(x, y);
+        else this.emit({ op: 'click', button: 'left' });
       }
     }
     this.points.delete(id);
     if (!this.points.size) { this.mode = 'idle'; this.resetPointerMotion(); }
   }
   cancel() {
+    this.clearPendingTap();
     this.clearTimer();
     this.stopEdge(); this.resetPointerMotion(); this.history = []; this.edgeLatched = false;
     if (this.mode === 'drag') this.emit({ op: 'button', button: 'left', down: false });
-    this.points.clear(); this.mode = 'idle'; this.previousTap = null;
+    this.points.clear(); this.mode = 'idle';
   }
 }

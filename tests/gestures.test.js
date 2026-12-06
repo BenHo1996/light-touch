@@ -19,22 +19,177 @@ function setup(settings) {
   }
   return { g: machine, events, tick: advance, advance };
 }
-test('单指轻点、连续轻点双击与移动阈值', () => {
-  const { g, events } = setup({ sensitivity: 2 });
-  g.down(1, 10, 10); g.up(1, 11, 10); g.down(2, 11, 10); g.up(2, 11, 10);
+test('doubleTap 和 both 模式会暂存第一次轻点，第二次轻点连续发送两次左键点击', () => {
+  for (const verticalScroll of ['doubleTap', 'both']) {
+    const { g, events, advance } = setup({ sensitivity: 2, verticalScroll });
+    g.down(1, 10, 10); g.up(1, 11, 10);
+    assert.deepEqual(events, []);
+    advance(100);
+    g.down(2, 11, 10);
+    assert.deepEqual(events, []);
+    g.up(2, 11, 10);
+    assert.deepEqual(events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
+  }
+
+  const machine = setup({ sensitivity: 2 });
+  machine.g.down(2, 10, 10); machine.g.move(2, 20, 12); machine.g.up(2, 20, 12);
+  assert.equal(machine.events.length, 2);
+  assert.equal(machine.events[0].op, 'move');
+  assert.equal(machine.events[0].x, 20);
+  assert.ok(machine.events.every(e => e.op !== 'click'));
+});
+
+test('第一次轻点在 350ms 内没有第二次按下时只发送一次点击', () => {
+  const { g, events, advance } = setup({ verticalScroll: 'both' });
+  g.down(1, 10, 10); g.up(1, 10, 10);
+  assert.deepEqual(events, []);
+  advance(349);
+  assert.deepEqual(events, []);
+  advance(1);
+  assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
+  advance(1000);
+  assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
+});
+
+test('第二次按下会立即取消暂存点击，按住期间不会发送点击', () => {
+  const { g, events, advance } = setup({ verticalScroll: 'doubleTap' });
+  g.down(1, 100, 100); g.up(1, 100, 100); advance(100);
+  g.down(2, 100, 100);
+  assert.deepEqual(events, []);
+  advance(1000);
+  assert.deepEqual(events, []);
+  g.up(2, 100, 100);
+  assert.deepEqual(events, []);
+});
+
+test('第二次轻点在 320ms 内抬起时点击两次，320ms 或更久则取消点击', () => {
+  for (const holdMs of [319, 320, 321]) {
+    const { g, events, advance } = setup();
+    g.down(1, 100, 100); g.up(1, 100, 100); advance(100);
+    g.down(2, 100, 100); advance(holdMs); g.up(2, 100, 100);
+    assert.deepEqual(events, holdMs < 320 ? [
+      { op: 'click', button: 'left' }, { op: 'click', button: 'left' }
+    ] : []);
+    advance(1000);
+    assert.deepEqual(events, holdMs < 320 ? [
+      { op: 'click', button: 'left' }, { op: 'click', button: 'left' }
+    ] : []);
+  }
+});
+
+test('第二次轻点可有 4px 轻微移动，48px 距离边界仍识别为双击', () => {
+  const { g, events, advance } = setup({ verticalScroll: 'both' });
+  g.down(1, 100, 100); g.up(1, 100, 100); advance(349);
+  g.down(2, 148, 100); g.move(2, 152, 100); g.up(2, 152, 100);
   assert.deepEqual(events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
-  events.length = 0; const machine = setup({ sensitivity: 2 }); machine.advance(400); machine.g.down(1, 10, 10); machine.g.move(1, 20, 12); machine.g.up(1, 20, 12); assert.equal(machine.events.length, 2); assert.equal(machine.events[0].op, 'move'); assert.equal(machine.events[0].x, 20); assert.ok(machine.events.every(e => e.op !== 'click'));
+});
+
+test('349ms 内的第二次按下识别为双击，350ms 到期后成为新的第一次轻点', () => {
+  const withinWindow = setup();
+  withinWindow.g.down(1, 0, 0); withinWindow.g.up(1, 0, 0); withinWindow.advance(349);
+  withinWindow.g.down(2, 0, 0); withinWindow.g.up(2, 0, 0);
+  assert.deepEqual(withinWindow.events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
+
+  for (const delay of [350, 351]) {
+    const afterWindow = setup();
+    afterWindow.g.down(1, 0, 0); afterWindow.g.up(1, 0, 0); afterWindow.advance(delay);
+    assert.deepEqual(afterWindow.events, [{ op: 'click', button: 'left' }]);
+    afterWindow.g.down(2, 0, 0); afterWindow.g.up(2, 0, 0);
+    assert.deepEqual(afterWindow.events, [{ op: 'click', button: 'left' }]);
+    afterWindow.advance(349);
+    assert.deepEqual(afterWindow.events, [{ op: 'click', button: 'left' }]);
+    afterWindow.advance(1);
+    assert.deepEqual(afterWindow.events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
+  }
+});
+
+test('超过 48px 的第二次按下立即发送前一次暂存点击，不误判双击', () => {
+  const { g, events, advance } = setup();
+  g.down(1, 0, 0); g.up(1, 0, 0); advance(100);
+  g.down(2, 49, 0);
+  assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
+  g.up(2, 49, 0);
+  assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
+  advance(349);
+  assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
+  advance(1);
+  assert.deepEqual(events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
+});
+
+test('三次和四次轻点分组发送，不会串联重复点击', () => {
+  for (const tapCount of [3, 4]) {
+    const { g, events, advance } = setup();
+    for (let index = 0; index < tapCount; index++) {
+      if (index) advance(100);
+      g.down(index + 1, 20, 20); g.up(index + 1, 20, 20);
+    }
+    const pairedClicks = Math.floor(tapCount / 2) * 2;
+    assert.equal(events.filter(event => event.op === 'click').length, pairedClicks);
+    advance(350);
+    assert.equal(events.filter(event => event.op === 'click').length, tapCount);
+    advance(1000);
+    assert.equal(events.filter(event => event.op === 'click').length, tapCount);
+  }
+});
+
+test('twoFinger 模式单指轻点立即点击，tap 关闭时不暂存点击', () => {
+  const immediate = setup({ verticalScroll: 'twoFinger' });
+  immediate.g.down(1, 0, 0); immediate.g.up(1, 0, 0);
+  assert.deepEqual(immediate.events, [{ op: 'click', button: 'left' }]);
+
+  const disabled = setup({ tap: false, verticalScroll: 'both' });
+  disabled.g.down(1, 0, 0); disabled.g.up(1, 0, 0); disabled.advance(1000);
+  assert.deepEqual(disabled.events, []);
+});
+
+test('cancel 和 setBounds 变化都会丢弃暂存点击', () => {
+  const cancelled = setup();
+  cancelled.g.down(1, 0, 0); cancelled.g.up(1, 0, 0);
+  cancelled.g.cancel(); cancelled.advance(1000);
+  assert.deepEqual(cancelled.events, []);
+
+  const resized = setup();
+  resized.g.down(1, 0, 0); resized.g.up(1, 0, 0);
+  resized.g.setBounds({ left: 0, top: 0, width: 100, height: 100 }); resized.advance(1000);
+  assert.deepEqual(resized.events, []);
+});
+
+test('双击识别期间加入多指会丢弃暂存点击且不补发第一次点击', () => {
+  const { g, events, advance } = setup();
+  g.down(1, 100, 100); g.up(1, 100, 100); advance(100);
+  g.down(2, 100, 100); g.down(3, 130, 100);
+  advance(1000); g.move(2, 100, 130); g.move(3, 130, 130); g.up(2, 100, 130); g.up(3, 130, 130);
+  assert.deepEqual(events, []);
 });
 
 test('双击后第二次按住上下滑动滚动并且只触发一次震动反馈', () => {
   const { g, events, advance } = setup({ scrollSpeed: 2 }); const feedback = [];
   g.onScrollStart = axis => feedback.push(axis);
   g.down(1, 150, 200); g.up(1, 150, 200); advance(100);
-  g.down(2, 150, 200); g.move(2, 151, 178); g.move(2, 152, 168); g.move(2, 155, 150); g.up(2, 155, 150);
+  g.down(2, 150, 200);
+  assert.ok(events.every(event => event.op !== 'click'));
+  g.move(2, 151, 178); g.move(2, 152, 168); g.move(2, 155, 150);
+  assert.ok(events.every(event => event.op !== 'click' && event.op !== 'button' && event.op !== 'move'));
+  g.up(2, 155, 150);
   assert.equal(g.mode, 'idle'); assert.deepEqual(feedback, ['vertical']);
-  assert.deepEqual(events.filter(event => event.op === 'click'), [{ op: 'click', button: 'left' }]);
+  assert.ok(events.every(event => event.op !== 'click' && event.op !== 'button' && event.op !== 'move'));
   assert.ok(events.some(event => event.op === 'scroll' && event.x === 0 && event.y < 0));
-  assert.ok(events.every(event => event.op !== 'move'));
+});
+
+test('第二次斜向滑动达到 16px 后锁定滚动轴，全程没有点击和鼠标移动', () => {
+  const { g, events } = setup({ verticalScroll: 'both' }); const feedback = [];
+  g.onScrollStart = axis => feedback.push(axis);
+  g.down(1, 100, 100); g.up(1, 100, 100);
+  g.down(2, 100, 100);
+  assert.deepEqual(events, []);
+  g.move(2, 112, 110);
+  assert.deepEqual(events, []);
+  g.move(2, 113, 112);
+  assert.ok(events.some(event => event.op === 'scroll'));
+  assert.ok(events.every(event => event.op !== 'click' && event.op !== 'button' && event.op !== 'move'));
+  g.move(2, 118, 117); g.up(2, 118, 117);
+  assert.ok(events.every(event => event.op !== 'click' && event.op !== 'button' && event.op !== 'move'));
+  assert.deepEqual(feedback, ['horizontal']);
 });
 
 test('双击后左右滑动滚动横向内容并服从自然滚动方向', () => {
@@ -59,12 +214,13 @@ for (const holdMs of [400, 1000, 5000]) {
       g.down(1, 100, 100); g.up(1, 100, 100); advance(100); g.down(2, 100, 100);
       advance(holdMs);
       assert.ok(events.every(event => event.op !== 'button' && event.op !== 'move'), '按住期间不应按下鼠标或移动鼠标');
+      assert.ok(events.every(event => event.op !== 'click'), '按住期间不应发送点击');
       g.move(2, 100 + dx, 100 + dy);
       assert.ok(events.some(event => event.op === 'scroll' && event[axis] * sign > 0), '滑动应产生对应方向的滚动');
-      assert.ok(events.every(event => event.op !== 'button' && event.op !== 'move'), '滚动时不应按下鼠标或移动鼠标');
+      assert.ok(events.every(event => event.op !== 'button' && event.op !== 'move' && event.op !== 'click'), '滚动时不应按下鼠标、移动鼠标或发送点击');
       g.up(2, 100 + dx, 100 + dy);
       assert.deepEqual(feedback, [axis === 'y' ? 'vertical' : 'horizontal']);
-      assert.equal(events.filter(event => event.op === 'click').length, 1);
+      assert.equal(events.filter(event => event.op === 'click').length, 0);
     });
   });
 }
@@ -74,7 +230,7 @@ test('第二次按住后不滑动抬手不会产生额外点击', () => {
     const { g, events, advance } = setup();
     g.down(1, 100, 100); g.up(1, 100, 100); advance(100); g.down(2, 100, 100);
     advance(holdMs); g.up(2, 100, 100);
-    assert.deepEqual(events.filter(event => event.op === 'click'), [{ op: 'click', button: 'left' }]);
+    assert.deepEqual(events.filter(event => event.op === 'click'), []);
     assert.ok(events.every(event => event.op !== 'button' && event.op !== 'move'));
   }
 });
@@ -85,7 +241,11 @@ test('普通双击与单次长按拖动保持原有行为', () => {
   assert.deepEqual(tap.events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
 
   const drag = setup();
-  drag.g.down(1, 10, 10); drag.advance(480); drag.g.move(1, 20, 10); drag.g.up(1, 20, 10);
+  drag.g.down(1, 10, 10); drag.advance(350);
+  assert.deepEqual(drag.events, []);
+  drag.advance(129); assert.deepEqual(drag.events, []);
+  drag.advance(1); assert.deepEqual(drag.events, [{ op: 'button', button: 'left', down: true }]);
+  drag.g.move(1, 20, 10); drag.g.up(1, 20, 10);
   assert.deepEqual(drag.events.filter(event => event.op === 'button').map(event => event.down), [true, false]);
   assert.ok(drag.events.some(event => event.op === 'move'));
   assert.ok(drag.events.every(event => event.op !== 'click'));
@@ -96,13 +256,13 @@ test('取消或加入多指后按住计时器不会残留', () => {
   cancelled.g.down(1, 100, 100); cancelled.g.up(1, 100, 100); cancelled.advance(100); cancelled.g.down(2, 100, 100);
   cancelled.g.cancel(); cancelled.advance(5000);
   assert.equal(cancelled.g.mode, 'idle');
-  assert.deepEqual(cancelled.events, [{ op: 'click', button: 'left' }]);
+  assert.deepEqual(cancelled.events, []);
 
   const multi = setup();
   multi.g.down(1, 100, 100); multi.g.up(1, 100, 100); multi.advance(100); multi.g.down(2, 100, 100); multi.g.down(3, 130, 100);
   multi.advance(5000); multi.g.move(2, 100, 130); multi.g.move(3, 130, 130); multi.g.up(2, 100, 130); multi.g.up(3, 130, 130);
   assert.equal(multi.g.mode, 'idle');
-  assert.deepEqual(multi.events, [{ op: 'click', button: 'left' }]);
+  assert.deepEqual(multi.events, []);
 });
 
 test('滚动反向设置分别保存并兼容已有自然滚动设置', () => {
