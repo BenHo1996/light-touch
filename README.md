@@ -31,11 +31,13 @@
 
 ## 快速开始
 
-1. 下载 [Windows 程序包](https://github.com/BenHo1996/light-touch/releases/download/v1.5.4/LightTouch-Windows-x64-v1.5.4.zip)，完整解压后双击 `轻触启动器.exe`，打开电脑管理页面。程序包自带运行环境。
+1. 下载 [Windows 程序包](https://github.com/BenHo1996/light-touch/releases/download/v1.6.0/LightTouch-Windows-x64-v1.6.0.zip)，完整解压后双击 `轻触启动器.exe`，打开电脑管理页面。程序包自带运行环境。
 2. 手机与电脑连接同一个可信局域网。手机浏览器打开管理页显示的客户端接入地址；使用 Android 应用时，选择菜单中的添加设备并扫描电脑二维码。
 3. 在电脑端确认配对请求，再点击允许远程输入。手机显示正在控制后即可操作。
 
-Android 手机可直接下载 [v1.5.4 APK](https://github.com/BenHo1996/light-touch/releases/download/v1.5.4/lan-touchpad-android-v1.5.4.apk)，也可通过电脑管理页面下载。查看[全部版本](https://github.com/BenHo1996/light-touch/releases)。
+Android 手机可直接下载 [v1.6.0 APK](https://github.com/BenHo1996/light-touch/releases/download/v1.6.0/lan-touchpad-android-v1.6.0.apk)，也可通过电脑管理页面下载。查看[全部版本](https://github.com/BenHo1996/light-touch/releases)。
+
+本版改进拖拽加速与边缘转向，滚动速度最高 10 倍，视频快退与快进支持低频持续控制，并增加点击和边缘操作的触动反馈。详见 [v1.6.0 更新说明](docs/releases/v1.6.0.md)。
 
 <details>
 <summary>从源码运行</summary>

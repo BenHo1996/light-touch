@@ -1,6 +1,6 @@
 {
   "name": "lan-touchpad",
-  "version": "1.5.4",
+  "version": "1.6.0",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
   "repository": { "type": "git", "url": "https://github.com/BenHo1996/light-touch.git" },
