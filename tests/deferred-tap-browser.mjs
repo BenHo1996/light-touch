@@ -130,20 +130,20 @@ try {
   cdp = await context.newCDPSession(page);
 
   for (const mode of ['doubleTap', 'both']) {
-    await check(`${mode}模式首次轻点延迟350毫秒后只点击一次`, async () => {
+    await check(`${mode}模式首次轻点延迟250毫秒后只点击一次`, async () => {
       await selectFixture(a);
       await setMode(mode);
       const before = buttonEvents(a).length, started = Date.now();
       await tap(a);
-      await pause(300);
+      await pause(200);
       assert.deepEqual(buttonEvents(a).slice(before), []);
       await assertSequence(a, before, [true, false]);
-      assert.ok(Date.now() - started >= 325, `点击提前发送：${Date.now() - started}ms`);
+      assert.ok(Date.now() - started >= 225, `点击提前发送：${Date.now() - started}ms`);
       await pause(430);
       assert.deepEqual(leftEvents(a, before).map(event => event.down), [true, false]);
     });
 
-    await check(`${mode}模式350毫秒内第二次短按只产生两次点击`, async () => {
+    await check(`${mode}模式250毫秒内第二次短按只产生两次点击`, async () => {
       const before = buttonEvents(a).length;
       const point = await padPoint();
       const first = nextPointerId++;
@@ -159,7 +159,7 @@ try {
     });
   }
 
-  await check('第二次长按超过350毫秒不移动后抬手不会点击', async () => {
+  await check('第二次长按超过320毫秒不移动后抬手不会点击', async () => {
     await setMode('doubleTap');
     const point = await padPoint(), before = buttonEvents(a).length;
     const first = nextPointerId++;
@@ -277,7 +277,7 @@ try {
     await noLateClick(pending.startA, pending.startB);
     const beforeA = buttonEvents(a).length, beforeB = buttonEvents(b).length;
     await tap(b);
-    await pause(300);
+    await pause(200);
     assert.deepEqual(buttonEvents(b).slice(beforeB), []);
     await assertSequence(b, beforeB, [true, false]);
     await pause(430);

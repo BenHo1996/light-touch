@@ -2,7 +2,7 @@ export const defaultSettings = Object.freeze({ sensitivity: 1.4, pointerAccelera
 
 const pointerAccelerationProfile = { slowSpeed: 0.12, fullSpeed: 1.2, maxGain: 2.5, pauseMs: 120, sampleFloorMs: 8, riseMs: 40, fallMs: 24 };
 const edgeSteeringProfile = Object.freeze({ threshold: 3, referenceSpeed: 0.18, maxRatio: Math.sqrt(3), sampleWindowMs: 64, smoothingMs: 24, holdMs: 32, settleMs: 96 });
-const tapProfile = Object.freeze({ intervalMs: 350, durationMs: 320, range: 48 });
+const tapProfile = Object.freeze({ intervalMs: 250, durationMs: 320, range: 48 });
 
 export function normalizeGestureSettings(value = {}) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};

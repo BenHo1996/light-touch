@@ -39,11 +39,11 @@ test('doubleTap 和 both 模式会暂存第一次轻点，第二次轻点连续�
   assert.ok(machine.events.every(e => e.op !== 'click'));
 });
 
-test('第一次轻点在 350ms 内没有第二次按下时只发送一次点击', () => {
+test('第一次轻点在 250ms 内没有第二次按下时只发送一次点击', () => {
   const { g, events, advance } = setup({ verticalScroll: 'both' });
   g.down(1, 10, 10); g.up(1, 10, 10);
   assert.deepEqual(events, []);
-  advance(349);
+  advance(249);
   assert.deepEqual(events, []);
   advance(1);
   assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
@@ -79,24 +79,24 @@ test('第二次轻点在 320ms 内抬起时点击两次，320ms 或更久则取�
 
 test('第二次轻点可有 4px 轻微移动，48px 距离边界仍识别为双击', () => {
   const { g, events, advance } = setup({ verticalScroll: 'both' });
-  g.down(1, 100, 100); g.up(1, 100, 100); advance(349);
+  g.down(1, 100, 100); g.up(1, 100, 100); advance(249);
   g.down(2, 148, 100); g.move(2, 152, 100); g.up(2, 152, 100);
   assert.deepEqual(events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
 });
 
-test('349ms 内的第二次按下识别为双击，350ms 到期后成为新的第一次轻点', () => {
+test('249ms 内的第二次按下识别为双击，250ms 到期后成为新的第一次轻点', () => {
   const withinWindow = setup();
-  withinWindow.g.down(1, 0, 0); withinWindow.g.up(1, 0, 0); withinWindow.advance(349);
+  withinWindow.g.down(1, 0, 0); withinWindow.g.up(1, 0, 0); withinWindow.advance(249);
   withinWindow.g.down(2, 0, 0); withinWindow.g.up(2, 0, 0);
   assert.deepEqual(withinWindow.events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
 
-  for (const delay of [350, 351]) {
+  for (const delay of [250, 251]) {
     const afterWindow = setup();
     afterWindow.g.down(1, 0, 0); afterWindow.g.up(1, 0, 0); afterWindow.advance(delay);
     assert.deepEqual(afterWindow.events, [{ op: 'click', button: 'left' }]);
     afterWindow.g.down(2, 0, 0); afterWindow.g.up(2, 0, 0);
     assert.deepEqual(afterWindow.events, [{ op: 'click', button: 'left' }]);
-    afterWindow.advance(349);
+    afterWindow.advance(249);
     assert.deepEqual(afterWindow.events, [{ op: 'click', button: 'left' }]);
     afterWindow.advance(1);
     assert.deepEqual(afterWindow.events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
@@ -110,7 +110,7 @@ test('超过 48px 的第二次按下立即发送前一次暂存点击，不误�
   assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
   g.up(2, 49, 0);
   assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
-  advance(349);
+  advance(249);
   assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
   advance(1);
   assert.deepEqual(events, [{ op: 'click', button: 'left' }, { op: 'click', button: 'left' }]);
@@ -125,7 +125,7 @@ test('三次和四次轻点分组发送，不会串联重复点击', () => {
     }
     const pairedClicks = Math.floor(tapCount / 2) * 2;
     assert.equal(events.filter(event => event.op === 'click').length, pairedClicks);
-    advance(350);
+    advance(250);
     assert.equal(events.filter(event => event.op === 'click').length, tapCount);
     advance(1000);
     assert.equal(events.filter(event => event.op === 'click').length, tapCount);
