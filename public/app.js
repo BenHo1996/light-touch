@@ -30,12 +30,16 @@ const hub = new ConnectionHub(stored);
 let installedVersion = CLIENT_VERSION;
 let nativeLandscape = null;
 let mediaSending = false, mediaFeedback = '', mediaContext = '';
-let videoConfirmedContext = '', videoFeedback = '', videoConfirmPending = false;
+let videoFeedback = '', videoOperation = null;
 let audioRequestedContext = '', windowSending = false;
-let repeatRate = Number(read('lan-touchpad.seek-rate.v1', 4));
-if (![2, 4, 6, 8].includes(repeatRate)) repeatRate = 4;
-const videoRepeat = new PressRepeat(key => videoControl({ op: 'key', key }), { interval: () => 1000 / repeatRate });
-function stopVideoRepeat() { videoRepeat.stop(); hub.current?.cancelVideo(); }
+let repeatRate = Number(read('lan-touchpad.seek-rate.v1', 1));
+if (![0.5, 1, 2].includes(repeatRate)) repeatRate = 1;
+const videoRepeat = new PressRepeat(operation => videoControl(operation), { interval: () => 1000 / repeatRate });
+function stopVideoRepeat() {
+  videoRepeat.stop();
+  const operation = videoOperation; videoOperation = null;
+  if (operation) { operation.cancelled = true; operation.connection.cancelVideo(); }
+}
 let orientationMode = read('lan-touchpad.orientation.v1', 'auto');
 if (!['auto', 'landscape', 'portrait'].includes(orientationMode)) orientationMode = 'auto';
 function showClipboardStatus(message) { $('clipboard-status').textContent = message; $('clipboard-keyboard-status').textContent = message; }
@@ -51,7 +55,16 @@ $('clipboard-enabled').onchange = () => { const enabled = $('clipboard-enabled')
 window.addEventListener('phoneclipboard', event => sharedClipboard?.local(event.detail));
 const drafts = new Map(); const modifiers = new Set();
 const saveDevices = () => write(deviceKey, [...hub.connections.values()].map(c => c.device));
-const gestures = new GestureMachine(command => hub.current?.command(command), settings);
+function touchFeedback() {
+  if (isAndroidApp) nativeCall('scrollHaptic').catch(() => {});
+  else { try { navigator.vibrate?.(10); } catch {} }
+}
+const gestures = new GestureMachine(command => {
+  const connection = hub.current;
+  if (!connection?.active) return;
+  connection.command(command);
+  if (command.op === 'click') touchFeedback();
+}, settings);
 const pad = $('touchpad');
 gestures.onEdgeState = state => {
   const previous = pad.dataset.edgeState;
@@ -61,11 +74,9 @@ gestures.onEdgeState = state => {
   const scrolling = gestures.mode === 'scrollX' || gestures.mode === 'scrollY';
   feedback.textContent = state === 'active' ? scrolling ? '边缘持续滚动 · 抬手或向内回移停止' : '沿边滑动可转向 · 抬手或向内回移停止' : state === 'waiting' ? scrolling ? '保持触摸以持续滚动' : '保持触摸以持续移动' : state === 'limited' ? '已停止 · 退回内侧后可继续' : '';
   if (previous === 'active') hub.current?.clearMotion();
+  if (state === 'active') touchFeedback();
 };
-gestures.onScrollStart = () => {
-  if (isAndroidApp) nativeCall('scrollHaptic').catch(() => {});
-  else { try { navigator.vibrate?.(10); } catch {} }
-};
+gestures.onScrollStart = touchFeedback;
 let composing = false, sending = false, textTimer, pairJob = 0, expectedDeviceId;
 let editingDeviceId;
 let keyboardContextSignature = '';
@@ -94,18 +105,15 @@ function render() {
   $('current-name').textContent = name; $('keyboard-target').textContent = name;
   $('media-target').textContent = name;
   const nextMediaContext = `${hub.selectedId}:${current?.epoch}:${current?.active}:${current?.mediaSupported}`;
-  if (mediaContext !== nextMediaContext) { stopVideoRepeat(); mediaContext = nextMediaContext; mediaFeedback = ''; videoConfirmedContext = ''; videoFeedback = ''; }
+  if (mediaContext !== nextMediaContext) { stopVideoRepeat(); mediaContext = nextMediaContext; mediaFeedback = ''; videoFeedback = ''; }
   document.querySelectorAll('[data-media]').forEach(button => { button.disabled = mediaSending || !current?.active || !current?.mediaSupported; });
   const audio = current?.audioState;
   $('mute-label').textContent = audio?.available ? audio.muted ? '恢复声音' : '静音' : '静音 / 恢复';
   $('mute-toggle').setAttribute('aria-pressed', String(Boolean(audio?.available && audio.muted)));
   $('mute-toggle').disabled = mediaSending || !current?.active || !current?.desktopControls || !audio?.available;
   $('window-next').disabled = windowSending || !current?.active || !current?.desktopControls;
-  $('video-confirmed').checked = videoConfirmPending || Boolean(videoConfirmedContext && videoConfirmedContext === mediaContext);
-  $('video-confirmed').disabled = mediaSending || !current?.active || !current?.desktopControls;
-  $('video-focus').disabled = mediaSending || !current?.active || !current?.desktopControls;
-  document.querySelectorAll('[data-video-key]').forEach(button => { button.disabled = mediaSending || !current?.active || !current?.desktopControls || !$('video-confirmed').checked; });
-  $('video-status').textContent = !current?.active ? '请先连接并允许输入。' : !current.desktopControls ? '视频控制需要电脑服务 v1.5.0 或以上。' : videoFeedback || ($('video-confirmed').checked ? '窗口已确认，请核对播放器焦点。' : '请先确认视频焦点。');
+  document.querySelectorAll('[data-video-key]').forEach(button => { button.disabled = mediaSending || !current?.active || !current?.desktopControls; });
+  $('video-status').textContent = !current?.active ? '请先连接并允许输入。' : !current.desktopControls ? '视频控制需要电脑服务 v1.5.0 或以上。' : videoFeedback || '操作时自动确认当前窗口，请让播放器处于前台。';
   $('media-status').textContent = !current || current.status !== 'online' ? '请先连接并选择电脑。' : !current.desktopControls ? '请更新电脑服务至 v1.5.0。' : !current.active ? '已暂停或正在准备控制。' : mediaFeedback || (audio?.available ? `系统音量 ${audio.volume}% · ${audio.muted ? '已静音' : '声音开启'}` : audio ? '没有可用音频输出设备' : '已连接');
   if ($('media-dialog').open && current?.active && current.desktopControls && audioRequestedContext !== mediaContext) {
     audioRequestedContext = mediaContext; refreshAudio(current, current.epoch);
@@ -201,7 +209,7 @@ $('host-next').onclick = () => {
 };
 $('window-next').onclick = async () => {
   if (windowSending) return;
-  stopVideoRepeat(); cancelGesture(); clearModifiers(); clearTimeout(textTimer); videoConfirmedContext = '';
+  stopVideoRepeat(); cancelGesture(); clearModifiers(); clearTimeout(textTimer);
   windowSending = true; render();
   try { const result = await hub.current.command({ op: 'window', previous: false }, true); if (!result?.switched) toast('当前虚拟桌面只有一个可切换窗口。'); }
   catch (error) { toast(error.message); }
@@ -213,7 +221,7 @@ async function refreshAudio(connection, epoch) {
     if (hub.current === connection && connection.epoch === epoch && connection.active) { connection.audioState = result; render(); }
   } catch (error) { if (hub.current === connection && connection.epoch === epoch) { mediaFeedback = error.message; render(); } }
 }
-$('media-open').onclick = () => { resetInput(); videoConfirmedContext = ''; videoFeedback = ''; audioRequestedContext = ''; $('media-dialog').showModal(); render(); };
+$('media-open').onclick = () => { resetInput(); videoFeedback = ''; audioRequestedContext = ''; $('media-dialog').showModal(); render(); };
 document.querySelectorAll('[data-media]').forEach(button => {
   button.onclick = async () => {
     const connection = hub.current, epoch = connection?.epoch, action = button.dataset.media;
@@ -230,48 +238,64 @@ document.querySelectorAll('[data-media]').forEach(button => {
     } finally { mediaSending = false; render(); }
   };
 });
-$('media-position').onclick = () => { $('media-dialog').close(); };
-$('video-confirmed').onchange = () => {
-  if ($('video-confirmed').checked) videoControl(null, true, false);
-  else { stopVideoRepeat(); videoConfirmedContext = ''; render(); }
-};
-async function videoControl(command, acquireFocus = false, clickFocus = true) {
-  const connection = hub.current, epoch = connection?.epoch;
-  if (mediaSending || !connection?.active || !connection.desktopControls || !acquireFocus && videoConfirmedContext !== mediaContext || !$('media-dialog').open || document.hidden) return;
-  if (acquireFocus) { mediaSending = true; videoConfirmPending = true; }
+function beginVideoOperation(key, pointerId = null) {
+  const connection = hub.current;
+  if (mediaSending || videoOperation?.pending || !connection?.active || !connection.desktopControls || !$('media-dialog').open || document.hidden) return null;
+  stopVideoRepeat();
+  const operation = { key, pointerId, connection, epoch: connection.epoch, generation: ++connection.videoGeneration, started: false, pending: false, initialPending: false, released: false, cancelled: false };
+  videoOperation = operation;
+  return operation;
+}
+async function videoControl(operation) {
+  const { connection, epoch, generation, key } = operation;
+  if (operation.cancelled || operation.released || operation.pending || connection !== hub.current || epoch !== connection.epoch || !connection.active || !$('media-dialog').open || document.hidden) return;
+  const initial = !operation.started;
+  operation.started = true; operation.pending = true; operation.initialPending = initial;
   videoFeedback = '正在发送视频操作…'; render();
   try {
-    const result = await connection.command(acquireFocus ? { op: 'videoConfirm', generation: ++connection.videoGeneration, click: clickFocus } : { op: 'video', generation: connection.videoGeneration, key: command.key }, true);
-    if (connection === hub.current && epoch === connection.epoch) {
-      if (result?.cancelled) return;
-      if (acquireFocus && result?.confirmed) videoConfirmedContext = mediaContext;
-      videoFeedback = acquireFocus ? '窗口已确认，请核对播放器焦点。' : '快捷键已发送';
+    const confirmation = initial ? connection.command({ op: 'videoConfirm', generation, click: false }, true) : Promise.resolve(null);
+    const action = connection.command({ op: 'video', generation, key }, true);
+    const [confirmed, result] = await Promise.all([confirmation, action]);
+    if (videoOperation === operation && !operation.cancelled && connection === hub.current && epoch === connection.epoch) {
+      if (confirmed?.cancelled || result?.cancelled) { stopVideoRepeat(); videoFeedback = confirmed?.error || result?.error || '操作已取消，请重新点击。'; return; }
+      videoFeedback = '快捷键已发送';
     }
   } catch (error) {
-    stopVideoRepeat();
-    if (connection === hub.current) { videoConfirmedContext = ''; videoFeedback = error.message; toast(error.message); }
-  } finally { if (acquireFocus) { videoConfirmPending = false; mediaSending = false; } render(); }
+    if (videoOperation === operation) { stopVideoRepeat(); videoFeedback = error.message; toast(error.message); }
+  } finally {
+    operation.pending = false; operation.initialPending = false;
+    if (videoOperation === operation && operation.released) stopVideoRepeat();
+    render();
+  }
 }
-$('video-focus').onclick = () => videoControl({ op: 'click', button: 'left' }, true);
+function clickVideo(key) {
+  const operation = beginVideoOperation(key);
+  if (operation) { void videoControl(operation); operation.released = true; }
+}
 document.querySelectorAll('[data-video-key]').forEach(button => {
   const key = button.dataset.videoKey, repeatable = ['ArrowLeft', 'ArrowRight'].includes(key);
-  if (!repeatable) { button.onclick = () => videoControl({ op: 'key', key }); return; }
+  if (!repeatable) { button.onclick = () => clickVideo(key); return; }
   button.addEventListener('pointerdown', event => {
     if (event.button !== 0 || button.disabled) return;
-    event.preventDefault(); button.setPointerCapture(event.pointerId); videoRepeat.start(key);
+    event.preventDefault();
+    const operation = beginVideoOperation(key, event.pointerId);
+    if (operation) { button.setPointerCapture(event.pointerId); videoRepeat.start(operation); }
   });
-  button.addEventListener('pointerup', () => {
-    if (!videoRepeat.current) return;
-    const tap = videoRepeat.finish(); hub.current?.cancelVideo();
-    if (tap) videoControl({ op: 'key', key: tap });
+  button.addEventListener('pointerup', event => {
+    if (videoOperation?.pointerId !== event.pointerId) return;
+    videoRepeat.finish();
+    if (videoOperation.initialPending) videoOperation.released = true;
+    else stopVideoRepeat();
   });
-  for (const type of ['pointercancel', 'lostpointercapture']) button.addEventListener(type, () => { if (videoRepeat.current) stopVideoRepeat(); });
+  for (const type of ['pointercancel', 'lostpointercapture']) button.addEventListener(type, event => {
+    if (videoOperation?.pointerId === event.pointerId && !videoOperation.released) stopVideoRepeat();
+  });
   button.addEventListener('contextmenu', event => event.preventDefault());
   button.addEventListener('pointermove', event => {
     const bounds = button.getBoundingClientRect();
-    if (videoRepeat.current && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) stopVideoRepeat();
+    if (videoOperation?.pointerId === event.pointerId && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) stopVideoRepeat();
   });
-  button.onclick = event => { event.preventDefault(); if (event.detail === 0) videoControl({ op: 'key', key }); };
+  button.onclick = event => { event.preventDefault(); if (event.detail === 0 && !event.pointerType) clickVideo(key); };
 });
 window.addEventListener('blur', stopVideoRepeat);
 const repeatSelect = $('seek-rate'); repeatSelect.value = String(repeatRate);

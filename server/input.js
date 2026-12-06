@@ -101,16 +101,19 @@ export class InputController {
           await this.hold(session, 'button:left', false);
         }
         if (!permitted() || session.videoGeneration !== command.generation) return { cancelled: true };
-        const target = await this.bridge.send({ op: 'videoCapture' });
+        let target;
+        try { target = await this.bridge.send({ op: 'videoCapture' }); }
+        catch (error) { session.video = null; return { cancelled: true, error: error.message }; }
         if (!permitted() || session.videoGeneration !== command.generation) return { cancelled: true };
         session.video = { ...target, generation: command.generation };
         return { confirmed: true };
       }
       if (op === 'video') {
         if (session.videoGeneration !== command.generation) return { cancelled: true };
-        if (!session.video || session.video.generation !== command.generation) throw new Error('请重新确认视频焦点。');
+        if (!session.video || session.video.generation !== command.generation) return { cancelled: true };
         if (this.owners.size) throw new Error('视频操作前请释放修饰键与鼠标按钮。');
-        return this.bridge.send({ op: 'videoKey', code: KEYS[command.key], window: session.video.window, process: session.video.process });
+        try { return await this.bridge.send({ op: 'videoKey', code: KEYS[command.key], window: session.video.window, process: session.video.process }); }
+        catch (error) { session.video = null; return { cancelled: true, error: error.message }; }
       }
       if (op === 'media') {
         if (Date.now() > expires) throw new Error('媒体操作已过期，请重新点击。');

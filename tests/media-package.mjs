@@ -25,7 +25,7 @@ try {
   }
   assert.ok(info, '随包服务应启动'); assert.equal(info.version, metadata.version); assert.equal(info.media, true); assert.equal(info.videoFullscreen, true); assert.equal(info.desktopControls, true); assert.equal(info.allowed, false); assert.equal(info.simulated, false);
   const page = await (await fetch(base)).text();
-  assert.ok(page.includes('id="media-open"')); assert.ok(page.includes('id="video-focus"')); assert.ok(!page.includes('id="forward"'));
+  assert.ok(page.includes('id="media-open"')); assert.ok(page.includes('id="video-status"')); assert.ok(!page.includes('id="forward"'));
   assert.ok(page.includes('id="help-dialog"')); assert.ok(page.includes('id="video-fullscreen"'));
   assert.ok(page.includes('id="host-next"')); assert.ok(page.includes('id="window-next"')); assert.ok(page.includes('data-video-key="Space"'));
   const repeat = await fetch(`${base}/repeat.js`); assert.equal(repeat.status, 200); assert.ok((await repeat.text()).includes('PressRepeat'));

@@ -86,7 +86,8 @@ try {
   await check('设置页只保留控件和状态，离线使用说明支持目录与返回', async () => {
     await settle(page, { width: 390, height: 844 });
     await page.click('#settings-open');
-    assert.equal(await page.locator('#settings-dialog p:not([role=status])').count(), 0);
+    assert.equal(await page.locator('#settings-dialog p:not([role=status]):not(#scroll-speed-help)').count(), 0);
+    assert.match(await page.textContent('#scroll-speed-help'), /双指滑动、双击后拖拽滚动和边缘持续滚动共用此速度/);
     await page.click('#help-open'); await page.waitForSelector('#help-dialog[open]');
     assert.equal(await page.locator('#settings-dialog').isVisible(), false);
     assert.equal(await page.locator('#help-dialog section').count(), 8);
@@ -109,10 +110,10 @@ try {
       assert.equal(await page.locator('#media-dialog .media-controls > [data-video-key]').count(), 4);
       assert.deepEqual(await page.locator('#media-dialog [data-video-key]').evaluateAll(nodes => nodes.map(node => node.dataset.videoKey)), ['ArrowLeft', 'Space', 'ArrowRight', 'f']);
       assert.equal(await page.locator('#media-dialog p:not([role=status])').count(), 0);
-      const controls = await page.locator('.media-controls').boundingBox(), focus = await page.locator('.media-focus').boundingBox();
+      const controls = await page.locator('.media-controls').boundingBox(), status = await page.locator('#video-status').boundingBox();
+      assert.equal(await page.locator('#video-confirmed,#video-focus,#media-position,.media-focus').count(), 0);
       assert.ok(await page.locator('.media-controls').evaluate(node => getComputedStyle(node).display === 'grid'));
-      if (viewport.width <= viewport.height) assert.ok(controls.y + controls.height < focus.y);
-      else assert.ok(controls.x + controls.width <= focus.x || controls.y + controls.height <= focus.y);
+      assert.ok(controls.y + controls.height <= status.y);
       assert.ok(await page.locator('#media-dialog button').evaluateAll(nodes => nodes.every(node => {
         const rect = node.getBoundingClientRect();
         return rect.width >= 44 && rect.height >= 44 && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
@@ -123,7 +124,7 @@ try {
           rects.every((rect, index) => rects.slice(index + 1).every(other => rect.right <= other.left || other.right <= rect.left || rect.bottom <= other.top || other.bottom <= rect.top));
       }));
       assert.ok(await page.locator('#media-dialog').evaluate(node => node.scrollHeight <= node.clientHeight + 1));
-      measurements.push({ mediaViewport: viewport, controls, focus });
+      measurements.push({ mediaViewport: viewport, controls, status });
       if (viewport.width === 390) await page.screenshot({ path: path.join(output, 'compact-media.png') });
       await close(page, 'media-dialog');
     }

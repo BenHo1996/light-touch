@@ -7,17 +7,13 @@
 .media-controls button{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;min-width:44px;min-height:56px;padding:5px 3px;font-size:12px}
 .media-controls button span{font-size:22px;line-height:24px}.media-controls .media-stop{grid-column:span 2;min-height:44px}
 .media-controls #mute-label{font-size:12px;line-height:18px}.media-controls [data-video-key]{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-.media-focus{border-top:1px solid var(--line);padding-top:8px;margin-top:9px}
-.video-focus-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.video-focus-actions button{min-width:0;font-size:12px;padding:6px 4px}
-.video-confirmation{min-height:44px;margin:0;font-size:12px}.media-focus .message{margin-top:0}.media-sheet>.message{margin-top:6px}
+.media-sheet>.message{margin-top:6px}
 @media(min-width:540px){
   body.landscape .media-sheet{width:min(640px,calc(100% - 16px));padding:10px}
   body.landscape .media-sheet .dialog-heading{margin-bottom:6px}
   body.landscape .media-sheet .dialog-heading .icon-button{width:44px;height:44px}
   body.landscape .media-controls{grid-template-columns:repeat(6,minmax(0,1fr))}
   body.landscape .media-controls .media-stop{grid-column:span 2}
-  body.landscape .media-focus{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:center;gap:2px 12px;margin-top:6px;padding-top:6px}
-  body.landscape .media-focus .message{grid-column:1/-1}
 }
 .help-entry{display:flex;justify-content:space-between;align-items:center}.help-sheet{font-size:13px;line-height:1.75;scroll-behavior:smooth;overflow-wrap:anywhere}.help-sheet>.dialog-heading{position:sticky;top:-24px;background:var(--panel);z-index:1;padding:4px 0}.help-topics{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}.help-topics a{display:flex;align-items:center;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;text-decoration:none}.help-sheet section{margin-top:20px;scroll-margin-top:65px}.help-sheet section p{margin-top:10px}.pad-center strong{max-width:100%;overflow-wrap:anywhere}.pad-center span:empty,.message:empty{display:none}
 img.pad-symbol{object-fit:contain;border-radius:20px}.admin-brand{display:flex;align-items:center;gap:14px;min-width:0}.admin-brand>img{flex-shrink:0;border-radius:14px}.admin-brand>div{min-width:0}@media(max-width:700px){.admin-brand{gap:9px}.admin-brand>img{width:44px;height:44px;border-radius:10px}}

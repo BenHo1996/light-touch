@@ -18,7 +18,7 @@ async function phoneCopy(text, notify = true) {
   phoneClipboard.text = text; phoneClipboard.revision++;
   if (notify && phoneClipboard.enabled) await deliver({ event: 'clipboard', available: true, context: phoneClipboard.context, revision: phoneClipboard.revision, text });
 }
-const sockets = new Map(), results = [], errors = [];
+const sockets = new Map(), results = [], errors = [], haptics = [];
 const output = path.resolve('test-results'); fs.mkdirSync(output, { recursive: true });
 async function waitFor(condition) { for (let i = 0; i < 160; i++) { if (await condition()) return; await new Promise(resolve => setTimeout(resolve, 100)); } throw new Error('安卓桥接模拟交互等待超时'); }
 async function settleViewport(viewport) {
@@ -55,6 +55,7 @@ async function createPage() {
         case 'loadState': value = structuredClone(state); break;
         case 'saveState': state = structuredClone(p.state); value = true; break;
         case 'keyboardContext': keyboardContext = p; value = true; break;
+        case 'scrollHaptic': haptics.push(request.method); value = true; break;
         case 'clipboardWatch':
           if (p.enabled || phoneClipboard.context === p.context) { phoneClipboard.enabled = p.enabled; phoneClipboard.context = p.enabled ? p.context : ''; }
           value = { available: p.enabled, context: p.context, revision: phoneClipboard.revision, text: phoneClipboard.text }; break;
@@ -143,6 +144,23 @@ try {
     }
     await settleViewport({ width: 412, height: 915 });
   });
+  await check('安卓左键、右键与滚动开始分别调用一次系统轻触反馈', async () => {
+    await page.waitForSelector('#touchpad.ready');
+    const cdp = await page.context().newCDPSession(page), rect = await page.locator('#touchpad').boundingBox();
+    const x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2);
+    const touch = (type, points = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, x, y]) => ({ id, x, y })) });
+    const start = haptics.length;
+    await touch('touchStart', [[1, x, y]]); await touch('touchEnd'); await waitFor(() => haptics.length === start + 1);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    await touch('touchStart', [[2, x - 20, y], [3, x + 20, y]]); await touch('touchEnd'); await waitFor(() => haptics.length === start + 2);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    await touch('touchStart', [[4, x, y]]); await touch('touchEnd');
+    await touch('touchStart', [[5, x, y]]); await touch('touchMove', [[5, x, y - 30]]);
+    await waitFor(() => haptics.length === start + 4);
+    await touch('touchMove', [[5, x, y - 45]]); await touch('touchEnd');
+    await new Promise(resolve => setTimeout(resolve, 100)); assert.equal(haptics.length, start + 4);
+    await cdp.detach();
+  });
   await check('安卓消息桥接中边缘停留产生连续移动，后台立即停止，设置通过原生存储保存', async () => {
     assert.equal(await page.locator('.app-shell #transport-warning,#pad-status,#release,.pad-topline').count(), 0);
     await page.click('#settings-open'); assert.equal(await page.isChecked('[name=edgeMove]'), false);
@@ -152,8 +170,12 @@ try {
     const x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2), edge = Math.round(rect.x + rect.width - 10);
     const touch = (type, points = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, x, y]) => ({ id, x, y, radiusX: 2, radiusY: 2, force: 1 })) });
     const moves = () => a.bridge.events.filter(event => event.op === 'move').length;
+    const feedbackBefore = haptics.length;
     await touch('touchStart', [[1, x, y]]); await touch('touchMove', [[1, edge, y]]);
+    assert.equal(haptics.length, feedbackBefore);
     await page.waitForSelector('#touchpad[data-edge-state="active"]'); const before = moves(); await waitFor(() => moves() > before + 3);
+    await waitFor(() => haptics.length === feedbackBefore + 1);
+    await new Promise(resolve => setTimeout(resolve, 180)); assert.equal(haptics.length, feedbackBefore + 1);
     await deliver({ event: 'background' }); await touch('touchEnd');
     await waitFor(() => a.service.sessions.size === 0 && b.service.sessions.size === 0);
     const stopped = moves(); await new Promise(resolve => setTimeout(resolve, 250)); assert.equal(moves(), stopped);

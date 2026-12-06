@@ -6,6 +6,9 @@ const edgeSteeringProfile = Object.freeze({ threshold: 3, referenceSpeed: 0.18, 
 export function normalizeGestureSettings(value = {}) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const settings = { ...defaultSettings, ...source };
+  for (const [key, minimum, maximum] of [['sensitivity', 0.4, 5], ['scrollSpeed', 0.5, 10], ['zoomSpeed', 0.5, 5]]) {
+    settings[key] = Number.isFinite(source[key]) ? Math.max(minimum, Math.min(maximum, source[key])) : defaultSettings[key];
+  }
   settings.pointerAcceleration = typeof source.pointerAcceleration === 'boolean' ? source.pointerAcceleration : defaultSettings.pointerAcceleration;
   for (const key of ['reverseScrollX', 'reverseScrollY']) {
     settings[key] = typeof source[key] === 'boolean' ? source[key] : source.natural === false;
@@ -156,9 +159,10 @@ export class GestureMachine {
     if (!this.edgeValid(edge)) { this.stopEdge(); return; }
     const now = this.now(), elapsed = now - edge.started, gap = now - edge.lastTick;
     if (gap > 250 || gap < 0) { this.stopEdge('limited', true); return; }
-    const sensitivity = Math.max(0.4, Math.min(4, Number(this.settings.sensitivity) || 1.4));
-    const multiplier = edge.operation === 'scroll' ? Math.max(0.5, Math.min(4, Number(this.settings.scrollSpeed) || 1.5)) : sensitivity;
-    const speed = Math.min(900, (150 + 350 * Math.min(1, elapsed / 500)) * multiplier);
+    const sensitivity = Math.max(0.4, Math.min(5, Number(this.settings.sensitivity) || 1.4));
+    const scrolling = edge.operation === 'scroll';
+    const multiplier = scrolling ? Math.max(0.5, Math.min(10, Number(this.settings.scrollSpeed) || 1.5)) : sensitivity;
+    const speed = Math.min(scrolling ? 5000 : 900, (150 + 350 * Math.min(1, elapsed / 500)) * multiplier);
     const step = Math.min(32, gap) * speed / 1000;
     const direction = edge.operation === 'move' ? this.edgeDirection(edge, now, gap) : edge;
     edge.remainderX += direction.x * step; edge.remainderY += direction.y * step;

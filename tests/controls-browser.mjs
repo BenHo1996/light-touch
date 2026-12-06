@@ -6,9 +6,14 @@ import { fixture } from './helpers.js';
 const a = await fixture({ name: '控制测试 A' }), b = await fixture({ name: '控制测试 B' });
 const results = [], errors = [], pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 let browser;
-async function until(condition) { for (let i = 0; i < 100; i++) { if (await condition()) return; await pause(40); } throw new Error('等待交互结果超时。'); }
-async function check(name, run) { await run(); results.push(name); console.log(`通过：${name}`); }
-async function close(page, id) { await page.locator(`#${id} [data-close]`).click(); await page.waitForFunction(id => !document.getElementById(id).open, id); await page.waitForSelector('#touchpad.ready'); }
+async function until(condition, describe = () => '等待交互结果超时。') { for (let i = 0; i < 100; i++) { if (await condition()) return; await pause(40); } throw new Error(await describe()); }
+async function check(name, run) { await pause(1050); await run(); results.push(name); console.log(`通过：${name}`); }
+async function close(page, id) {
+  await page.locator(`#${id}`).evaluate(node => { node.dataset.testClosed = 'false'; node.addEventListener('close', () => { node.dataset.testClosed = 'true'; }, { once: true }); });
+  await page.locator(`#${id} [data-close]`).click();
+  await page.waitForFunction(id => document.getElementById(id).dataset.testClosed === 'true', id);
+  await page.waitForSelector('#touchpad.ready');
+}
 const inputs = f => f.bridge.events.filter(event => ['media', 'videoKey', 'audioMute', 'windowCycle'].includes(event.op));
 try {
   const ca = await a.pair(a.base), cb = await b.pair(a.base);
@@ -34,7 +39,7 @@ try {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 32, x, y: y - 28 }] });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await until(() => a.bridge.events.filter(event => event.op === 'scroll').length > before);
-    assert.deepEqual(await page.evaluate(() => globalThis.__hapticCalls), [10]);
+    assert.deepEqual(await page.evaluate(() => globalThis.__hapticCalls), [10, 10]);
     assert.ok(a.bridge.events.some(event => event.op === 'scroll' && event.y < 0));
     await cdp.detach();
   });
@@ -50,7 +55,7 @@ try {
     assert.deepEqual(await page.evaluate(() => globalThis.__hapticCalls.slice(-1)), [10]);
     assert.ok(a.bridge.events.some(event => event.op === 'scroll' && event.x < 0 && event.y === 0));
     assert.ok(a.bridge.events.every(event => event.op !== 'shortcut' && event.op !== 'move'));
-    assert.equal(await page.evaluate(() => globalThis.__hapticCalls.length), hapticsBefore + 1);
+    assert.equal(await page.evaluate(() => globalThis.__hapticCalls.length), hapticsBefore + 2);
     await cdp.detach();
   });
   await check('垂直滚动方式在设置中可更改并在刷新后保留', async () => {
@@ -104,6 +109,37 @@ try {
     await page.uncheck('[name=reverseScrollY]'); await close(page, 'settings-dialog');
     await page.reload(); await page.waitForSelector('#touchpad.ready');
   });
+  await check('左键与右键轻点各震动一次，边缘等待不震动且每次进入只提示一次', async () => {
+    const cdp = await context.newCDPSession(page), rect = await page.locator('#touchpad').boundingBox();
+    const x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2), edge = Math.round(rect.x + rect.width - 10);
+    const touch = (type, points = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, x, y]) => ({ id, x, y })) });
+    const count = () => page.evaluate(() => globalThis.__hapticCalls.length);
+    let before = await count(), events = a.bridge.events.length;
+    await touch('touchStart', [[71, x, y]]); await touch('touchEnd');
+    assert.equal(await count(), before + 1);
+    await until(() => a.bridge.events.slice(events).filter(event => event.op === 'button' && event.button === 'left').length === 2);
+    await pause(400); before = await count(); events = a.bridge.events.length;
+    await touch('touchStart', [[72, x - 20, y], [73, x + 20, y]]); await touch('touchEnd');
+    assert.equal(await count(), before + 1);
+    await until(() => a.bridge.events.slice(events).filter(event => event.op === 'button' && event.button === 'right').length === 2);
+    await page.click('#settings-open'); await page.check('[name=edgeMove]'); await close(page, 'settings-dialog');
+    before = await count();
+    await touch('touchStart', [[74, x, y]]); await touch('touchMove', [[74, edge, y]]);
+    assert.equal(await page.locator('#touchpad').getAttribute('data-edge-state'), 'waiting'); assert.equal(await count(), before);
+    await page.waitForSelector('#touchpad[data-edge-state=active]'); assert.equal(await count(), before + 1);
+    for (let step = 1; step <= 5; step++) { await pause(16); await touch('touchMove', [[74, edge, y + step * 5]]); }
+    await pause(180); assert.equal(await count(), before + 1);
+    await touch('touchMove', [[74, x, y + 25]]); await page.waitForSelector('#touchpad[data-edge-state=idle]');
+    await touch('touchMove', [[74, edge, y + 25]]); await page.waitForSelector('#touchpad[data-edge-state=active]');
+    assert.equal(await count(), before + 2); await touch('touchEnd'); assert.equal(await count(), before + 2);
+    await pause(400); before = await count();
+    await touch('touchStart', [[75, x, y]]); await touch('touchEnd');
+    await touch('touchStart', [[76, x, y]]); await touch('touchMove', [[76, x, Math.round(rect.y + rect.height - 10)]]);
+    assert.equal(await count(), before + 2);
+    await page.waitForSelector('#touchpad[data-edge-state=active]'); assert.equal(await count(), before + 3);
+    await pause(200); assert.equal(await count(), before + 3); await touch('touchEnd');
+    await page.click('#settings-open'); await page.uncheck('[name=edgeMove]'); await close(page, 'settings-dialog'); await cdp.detach();
+  });
   await check('底部五个入口顺序正确，按侧栏顺序循环切换主机', async () => {
     assert.deepEqual(await page.locator('.toolbar button').allTextContents(), ['▣主机', '▱窗口', '♫媒体', '⌨键盘', '⚙设置']);
     await until(() => [...b.service.sessions].some(s => s.authenticated));
@@ -134,33 +170,39 @@ try {
     assert.equal(a.bridge.events.filter(event => event.op === 'audioMute').length, before + 1);
     await close(page, 'media-dialog');
   });
-  await check('媒体播放与视频播放分离，全屏和方向键只发送给已确认窗口', async () => {
-    await page.click('#media-open'); assert.ok(await page.locator('[data-video-key]').evaluateAll(nodes => nodes.every(node => node.disabled)));
+  await check('视频按钮直接可用，每次操作自动确认当前窗口且不点击鼠标', async () => {
+    await page.click('#media-open'); await page.waitForFunction(() => [...document.querySelectorAll('[data-video-key]')].every(node => !node.disabled));
+    assert.equal(await page.locator('#video-confirmed,#video-focus,#media-position').count(), 0);
     assert.deepEqual(await page.locator('.media-controls [data-video-key]').evaluateAll(nodes => nodes.map(node => node.dataset.videoKey)), ['ArrowLeft', 'Space', 'ArrowRight', 'f']);
-    await page.click('#video-focus'); await page.waitForFunction(() => document.getElementById('video-confirmed').checked);
-    const before = inputs(a).length;
+    const before = inputs(a).length, buttons = a.bridge.events.filter(event => event.op === 'button').length;
     await page.click('[data-media="playPause"]'); await until(() => inputs(a).length > before);
     await page.click('[data-video-key="Space"]'); await until(() => a.bridge.events.some(event => event.op === 'videoKey' && event.code === 32));
+    await page.waitForFunction(() => document.getElementById('video-status').textContent === '快捷键已发送');
     await page.click('#video-fullscreen'); await until(() => a.bridge.events.some(event => event.op === 'videoKey' && event.code === 70));
+    await page.waitForFunction(() => document.getElementById('video-status').textContent === '快捷键已发送');
     assert.equal(inputs(a).filter(event => event.op === 'media' && event.code === 179).length, 1);
     for (const key of ['ArrowLeft', 'ArrowRight']) {
       const count = a.bridge.events.filter(event => event.op === 'videoKey').length;
       await page.locator(`[data-video-key="${key}"]`).click();
-      await until(() => a.bridge.events.filter(event => event.op === 'videoKey').length > count);
+      await until(() => a.bridge.events.filter(event => event.op === 'videoKey').length > count, async () => `${key} 未发送：${await page.textContent('#video-status')} / ${await page.textContent('#toast')}`);
+      await page.waitForFunction(() => document.getElementById('video-status').textContent === '快捷键已发送');
     }
+    assert.equal(a.bridge.events.filter(event => event.op === 'button').length, buttons);
     await close(page, 'media-dialog');
   });
   await check('长按快进持续发送，松手与移出后停止，不重复触发点击', async () => {
-    await page.click('#media-open'); await page.check('#video-confirmed'); await page.waitForFunction(() => !document.querySelector('[data-video-key=ArrowRight]').disabled);
+    await page.click('#media-open'); await page.waitForFunction(() => !document.querySelector('[data-video-key=ArrowRight]').disabled);
     const button = page.locator('[data-video-key="ArrowRight"]'), bounds = await button.boundingBox(), before = a.bridge.events.filter(event => event.op === 'videoKey').length;
-    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2); await page.mouse.down(); await pause(950); await page.mouse.up();
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2); await page.mouse.down();
+    await until(() => a.bridge.events.filter(event => event.op === 'videoKey').length === before + 1);
+    await pause(2200); assert.ok(a.bridge.events.filter(event => event.op === 'videoKey').length >= before + 3); await page.mouse.up();
     const count = a.bridge.events.filter(event => event.op === 'videoKey').length; assert.ok(count >= before + 3); await pause(500); assert.equal(a.bridge.events.filter(event => event.op === 'videoKey').length, count);
     await page.mouse.down(); await pause(450); await page.mouse.move(bounds.x - 20, bounds.y); await pause(100);
     const moved = a.bridge.events.filter(event => event.op === 'videoKey').length; await pause(500); assert.equal(a.bridge.events.filter(event => event.op === 'videoKey').length, moved); await page.mouse.up();
     await close(page, 'media-dialog');
   });
   await check('触摸取消和关闭媒体面板立即停止重复，保持按键全部释放', async () => {
-    await page.click('#media-open'); await page.check('#video-confirmed'); await page.waitForFunction(() => !document.querySelector('[data-video-key=ArrowRight]').disabled);
+    await page.click('#media-open'); await page.waitForFunction(() => !document.querySelector('[data-video-key=ArrowRight]').disabled);
     const button = page.locator('[data-video-key="ArrowRight"]'), cdp = await context.newCDPSession(page), touch = await button.boundingBox();
     const before = a.bridge.events.filter(event => event.op === 'videoKey').length;
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: touch.x + 20, y: touch.y + 20 }] });
@@ -174,27 +216,73 @@ try {
     await pause(400); assert.equal(a.bridge.events.filter(event => event.op === 'videoKey').length, closed);
     assert.ok([...a.service.sessions].every(session => session.held.size === 0));
   });
-  await check('前台窗口变化后取消视频输入，窗口按钮按稳定列表循环', async () => {
-    await page.click('#media-open'); await page.check('#video-confirmed'); await page.waitForFunction(() => !document.querySelector('[data-video-key=Space]').disabled);
-    a.bridge.foreground = '2'; const before = a.bridge.events.filter(event => event.op === 'videoKey').length;
-    await page.click('[data-video-key=Space]'); await page.waitForFunction(() => !document.getElementById('video-confirmed').checked);
-    assert.ok(a.bridge.events.filter(event => event.op === 'videoKey').length <= before + 1);
+  await check('长按期间前台窗口变化后停止，下一次点击自动确认新窗口', async () => {
+    await page.click('#media-open'); await page.waitForFunction(() => !document.querySelector('[data-video-key=ArrowRight]').disabled);
+    const before = a.bridge.events.filter(event => event.op === 'videoKey').length;
+    const bounds = await page.locator('[data-video-key=ArrowRight]').boundingBox();
+    await page.mouse.move(bounds.x + 20, bounds.y + 20); await page.mouse.down();
+    await until(() => a.bridge.events.filter(event => event.op === 'videoKey').length === before + 1);
+    a.bridge.foreground = '2'; await pause(1300); await page.mouse.up();
+    const stopped = a.bridge.events.filter(event => event.op === 'videoKey').length;
+    await pause(1100); assert.equal(a.bridge.events.filter(event => event.op === 'videoKey').length, stopped);
+    await page.waitForSelector('#touchpad.ready');
+    await page.click('[data-video-key=Space]');
+    await until(() => a.bridge.events.some(event => event.op === 'videoKey' && event.code === 32 && event.window === '2'));
     await close(page, 'media-dialog');
     for (let i = 0; i < 3; i++) { await page.click('#window-next'); await page.waitForFunction(() => !document.getElementById('window-next').disabled); }
     assert.equal(a.bridge.foreground, '2');
   });
   await check('断线后停止长按，自动重连不重新配对或重放操作', async () => {
-    await page.click('#media-open'); await page.check('#video-confirmed'); await page.waitForFunction(() => !document.querySelector('[data-video-key=ArrowRight]').disabled);
+    await page.click('#media-open'); await page.waitForFunction(() => !document.querySelector('[data-video-key=ArrowRight]').disabled);
     const bounds = await page.locator('[data-video-key=ArrowRight]').boundingBox(); await page.mouse.move(bounds.x + 20, bounds.y + 20); await page.mouse.down(); await pause(400);
     for (const session of a.service.sessions) session.ws.terminate();
     await page.waitForSelector('#touchpad:not(.ready)'); await page.mouse.up(); const before = a.bridge.events.filter(event => event.op === 'videoKey').length;
     await page.waitForSelector('#touchpad.ready', { timeout: 15000 }); await pause(400); assert.equal(a.bridge.events.filter(event => event.op === 'videoKey').length, before);
-    assert.equal(await page.isChecked('#video-confirmed'), false); await close(page, 'media-dialog');
+    assert.equal(await page.locator('#video-confirmed').count(), 0); await close(page, 'media-dialog');
     await page.reload(); await page.waitForSelector('#touchpad.ready'); assert.equal(await page.locator('#device-list .device-card').count(), 2);
   });
-  await check('长按速度保存，管理页可查看和清除音频日志', async () => {
-    await page.click('#settings-open'); await page.selectOption('#seek-rate', '6'); await close(page, 'settings-dialog'); await page.reload(); await page.waitForSelector('#touchpad.ready');
-    await page.click('#settings-open'); assert.equal(await page.inputValue('#seek-rate'), '6'); await close(page, 'settings-dialog');
+  await check('触摸长按按所选三档间隔持续发送，短按不在松手时追加操作', async () => {
+    const cdp = await context.newCDPSession(page);
+    for (const rate of [0.5, 1, 2]) {
+      await page.click('#settings-open'); await page.selectOption('#seek-rate', String(rate)); await close(page, 'settings-dialog');
+      await page.click('#media-open'); await page.waitForFunction(() => !document.querySelector('[data-video-key=ArrowRight]').disabled);
+      const rect = await page.locator('[data-video-key=ArrowRight]').boundingBox(), point = { id: 81, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      const keys = () => a.bridge.events.filter(event => event.op === 'videoKey').length;
+      const before = keys();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await until(() => keys() === before + 1);
+      await pause(1000 / rate + 100); assert.equal(keys(), before + 2);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await pause(1000 / rate + 100); assert.equal(keys(), before + 2);
+      await close(page, 'media-dialog');
+    }
+    await page.click('#media-open'); await page.waitForFunction(() => !document.querySelector('[data-video-key=ArrowLeft]').disabled);
+    const rect = await page.locator('[data-video-key=ArrowLeft]').boundingBox(), before = a.bridge.events.filter(event => event.op === 'videoKey').length;
+    const send = a.bridge.send.bind(a.bridge);
+    a.bridge.send = async command => { if (command.op === 'videoCapture') await pause(100); return send(command); };
+    try {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 82, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await until(() => a.bridge.events.filter(event => event.op === 'videoKey').length === before + 1);
+      await pause(650); assert.equal(a.bridge.events.filter(event => event.op === 'videoKey').length, before + 1);
+    } finally { a.bridge.send = send; }
+    await close(page, 'media-dialog'); await cdp.detach();
+  });
+  await check('速度上限与长按频率保存，旧频率恢复默认值，管理页日志可用', async () => {
+    await page.click('#settings-open'); assert.deepEqual(await page.locator('#seek-rate option').evaluateAll(options => options.map(option => option.value)), ['0.5', '1', '2']);
+    for (const [name, maximum] of [['sensitivity', '5'], ['scrollSpeed', '10'], ['zoomSpeed', '5']]) {
+      const slider = page.locator(`[name=${name}]`); assert.equal(await slider.getAttribute('max'), maximum);
+      await slider.evaluate((node, value) => { node.value = value; node.dispatchEvent(new Event('input', { bubbles: true })); }, maximum);
+    }
+    await page.selectOption('#seek-rate', '0.5'); await close(page, 'settings-dialog'); await page.reload(); await page.waitForSelector('#touchpad.ready');
+    await page.click('#settings-open'); assert.equal(await page.inputValue('#seek-rate'), '0.5');
+    for (const [name, maximum] of [['sensitivity', '5'], ['scrollSpeed', '10'], ['zoomSpeed', '5']]) assert.equal(await page.inputValue(`[name=${name}]`), maximum);
+    await close(page, 'settings-dialog');
+    for (const old of [4, 6, 8]) {
+      await page.evaluate(value => localStorage.setItem('lan-touchpad.seek-rate.v1', JSON.stringify(value)), old);
+      await page.reload(); await page.waitForSelector('#touchpad.ready'); await page.click('#settings-open');
+      assert.equal(await page.inputValue('#seek-rate'), '1'); await close(page, 'settings-dialog');
+    }
     const admin = await context.newPage(); await admin.goto(`${a.base}/admin#${a.service.adminToken}`); await admin.click('#diagnostics-read');
     await admin.waitForFunction(() => !document.getElementById('diagnostics-output').hidden); assert.match(await admin.textContent('#diagnostics-output'), /muteRequest/);
     admin.on('dialog', dialog => dialog.accept()); await admin.click('#diagnostics-clear'); await admin.waitForFunction(() => document.getElementById('diagnostics-status').textContent.includes('0 条')); await admin.close();

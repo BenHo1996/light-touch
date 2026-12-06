@@ -68,8 +68,7 @@ try {
   await page.locator('#keyboard-dialog [data-close]').click();
   await page.waitForFunction(() => !document.querySelector('#keyboard-dialog').open);
   await page.click('#media-open');
-  assert.equal(await page.locator('#video-fullscreen').isDisabled(), true);
-  await page.check('#video-confirmed');
+  await page.waitForFunction(() => !document.getElementById('video-fullscreen').disabled);
   const beforeFullscreen = await ask('snapshot');
   await page.click('#video-fullscreen');
   await untilSnapshot(value => value.text === 'ABCDf');

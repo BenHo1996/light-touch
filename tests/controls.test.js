@@ -43,13 +43,38 @@ test('静音、窗口与视频操作均验证身份、选择及撤销状态', as
   await f.api('/api/admin/revoke', { id: credentials.clientId }); assert.equal(await c.closed, 4001);
   assert.equal(f.bridge.events.filter(event => event.op === 'videoKey').length, 1);
 });
-test('视频操作绑定前台窗口，窗口变化后拒绝发送', async () => {
+test('视频操作绑定前台窗口，窗口变化后停止并可重新确认', async () => {
   const bridge = new SimulatedBridge(), controller = new InputController(bridge), session = { id: 'focus', held: new Set(), videoGeneration: 1 };
   await controller.execute(session, { op: 'videoConfirm', generation: 1, click: false }, () => true);
   await controller.execute(session, { op: 'video', generation: 1, key: 'Space' }, () => true);
   bridge.foreground = '2';
-  await assert.rejects(controller.execute(session, { op: 'video', generation: 1, key: 'ArrowRight' }, () => true), /焦点/);
+  const cancelled = await controller.execute(session, { op: 'video', generation: 1, key: 'ArrowRight' }, () => true);
+  assert.equal(cancelled.cancelled, true); assert.match(cancelled.error, /焦点/); assert.equal(session.video, null);
+  assert.deepEqual(await controller.execute(session, { op: 'video', generation: 1, key: 'ArrowRight' }, () => true), { cancelled: true });
+  session.videoGeneration = 2;
+  await controller.execute(session, { op: 'videoConfirm', generation: 2, click: false }, () => true);
+  await controller.execute(session, { op: 'video', generation: 2, key: 'Space' }, () => true);
+  assert.deepEqual(bridge.events.at(-1), { op: 'videoKey', code: 32, window: '2', process: 1 });
   await controller.release(session); assert.equal(session.video, null); assert.equal(session.held.size, 0);
+});
+test('视频捕获失败取消本次操作，恢复后可直接重新确认', async t => {
+  const f = await fixture(); t.after(() => f.service.close());
+  const credentials = await f.pair(), c = await socket(f.base); await c.auth(credentials);
+  await f.api('/api/admin/allow', { allowed: true }); await c.select();
+  const send = f.bridge.send.bind(f.bridge); let unavailable = true;
+  f.bridge.send = command => {
+    if (unavailable && command.op === 'videoCapture') return Promise.reject(new Error('当前没有可用的视频窗口。'));
+    return send(command);
+  };
+  const first = await c.input({ op: 'videoConfirm', generation: 1, click: false }, 1);
+  assert.equal(first.ok, true); assert.equal(first.result.cancelled, true);
+  const skipped = await c.input({ op: 'video', generation: 1, key: 'Space' }, 2);
+  assert.equal(skipped.ok, true); assert.equal(skipped.result.cancelled, true);
+  assert.ok([...f.service.sessions].some(session => session.active));
+  unavailable = false;
+  await c.input({ op: 'videoConfirm', generation: 2, click: false }, 3);
+  assert.equal((await c.input({ op: 'video', generation: 2, key: 'Space' }, 4)).ok, true);
+  assert.equal(f.bridge.events.filter(event => event.op === 'videoKey').length, 1);
 });
 test('视频队列在松手取消和过期后停止，后续新操作仍可执行', async t => {
   let now = 0, unblock; t.mock.method(Date, 'now', () => now);
