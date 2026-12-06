@@ -93,3 +93,16 @@ test('README 保持简洁，图片和本地文档链接存在', () => {
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], expected);
   }
 });
+
+test('源码目录包含用途说明且本地文档链接可读取', () => {
+  for (const directory of ['android', 'docs', 'native', 'public', 'scripts', 'server', 'tests']) {
+    const readme = read(`${directory}/README.md`);
+    assert.match(readme, /^# .+\r?\n/);
+    assert.ok(readme.includes('../README.md') || readme.includes('../docs/'), `${directory} 应提供项目文档入口`);
+    assert.ok(!readme.includes('D:\\Project') && !readme.includes('C:\\Users'));
+    const links = [...readme.matchAll(/\]\(([^)]+)\)/g)].map(match => match[1]);
+    for (const link of links.filter(link => !/^(https?:|#)/.test(link))) {
+      assert.ok(fs.existsSync(path.resolve(root, directory, link.split('#')[0])), `${directory} 本地链接应可读取：${link}`);
+    }
+  }
+});
