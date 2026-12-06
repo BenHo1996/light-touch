@@ -28,6 +28,23 @@ try {
         $taskExpected = [IO.File]::ReadAllText((Join-Path $taskRoot ('public\' + $taskName)), [Text.Encoding]::UTF8)
         if (-not [string]::Equals($taskExpected, $taskActual, [StringComparison]::Ordinal)) { throw ('APK 页面资源与当前源代码不同：' + $taskName) }
     }
+    foreach ($taskResource in @(
+        @{ Name = 'icon.svg'; Source = 'public\icon.svg' },
+        @{ Name = 'icon.png'; Source = 'public\icon.png' },
+        @{ Name = 'favicon.ico'; Source = 'public\favicon.ico' },
+        @{ Name = 'LICENSE.md'; Source = 'LICENSE.md' },
+        @{ Name = 'NOTICE'; Source = 'NOTICE' }
+    )) {
+        $taskEntry = $taskArchive.GetEntry('assets/' + $taskResource.Name)
+        if (-not $taskEntry) { throw ('APK 缺少资源：' + $taskResource.Name) }
+        $taskStream = $taskEntry.Open()
+        $taskMemory = [IO.MemoryStream]::new()
+        try {
+            $taskStream.CopyTo($taskMemory)
+            $taskExpectedBytes = [IO.File]::ReadAllBytes((Join-Path $taskRoot $taskResource.Source))
+            if (-not [Linq.Enumerable]::SequenceEqual[byte]($taskExpectedBytes, $taskMemory.ToArray())) { throw ('APK 资源与当前文件不同：' + $taskResource.Name) }
+        } finally { $taskStream.Dispose(); $taskMemory.Dispose() }
+    }
     if (-not $taskArchive.GetEntry('assets/vendor/jsqr.js')) { throw 'APK 缺少本地二维码识别资源。' }
-    Write-Output ('通过：APK 实际安装版本为 v' + $taskVersion + '，12 个页面资源与当前源代码一致，二维码识别资源已包含，扫码活动固定竖屏且不向其他应用开放。')
+    Write-Output ('通过：APK 实际安装版本为 v' + $taskVersion + '，12 个页面资源、3 个图标与许可证及 NOTICE 均与当前文件一致，二维码识别资源已包含，扫码活动固定竖屏且不向其他应用开放。')
 } finally { $taskArchive.Dispose() }

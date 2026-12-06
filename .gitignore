@@ -17,3 +17,9 @@ android/app/src/main/assets/
 *.pfx
 *.key
 *.pem
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12

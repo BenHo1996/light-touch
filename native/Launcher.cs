@@ -30,12 +30,13 @@ public class Launcher : Form
         background=silent; serviceArguments=arguments; dataFolder=dataDirectory; openEvent=open; stopEvent=stopSignal;
         ShowInTaskbar=!background;
         Text="轻触 · 局域网触控板服务"; Size=new Size(720,430); StartPosition=FormStartPosition.CenterScreen;
+        Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Font=new Font("Microsoft YaHei UI",10); BackColor=Color.FromArgb(24,38,48); ForeColor=Color.White;
         state.Text="正在启动本地服务…"; state.SetBounds(24,20,640,38); state.Font=new Font(Font.FontFamily,16); Controls.Add(state);
         log.Multiline=true; log.ReadOnly=true; log.ScrollBars=ScrollBars.Vertical; log.SetBounds(24,72,650,230); log.Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right; log.BackColor=Color.FromArgb(16,25,33); log.ForeColor=Color.White; Controls.Add(log);
         manage.Text="打开管理界面"; manage.SetBounds(24,320,175,46); manage.Anchor=AnchorStyles.Bottom|AnchorStyles.Left; manage.Enabled=false; manage.Click+=delegate { OpenManager(); }; Controls.Add(manage);
         var stop=new Button { Text="停止服务并退出" }; stop.SetBounds(215,320,175,46); stop.Anchor=AnchorStyles.Bottom|AnchorStyles.Left; stop.Click+=delegate { Close(); }; Controls.Add(stop);
-        tray=new NotifyIcon { Icon=SystemIcons.Application, Text="轻触局域网触控板", Visible=true };
+        tray=new NotifyIcon { Icon=Icon, Text="轻触局域网触控板", Visible=true };
         tray.DoubleClick+=delegate { OpenManager(); };
         var menu=new ContextMenuStrip(); menu.Items.Add("打开管理界面",null,delegate { OpenManager(); }); menu.Items.Add("显示服务窗口",null,delegate { ShowServiceWindow(); }); menu.Items.Add("停止服务并退出",null,delegate { Close(); }); tray.ContextMenuStrip=menu;
         Resize+=delegate { if (WindowState==FormWindowState.Minimized) Hide(); };

@@ -6,7 +6,7 @@ import { root, buildNative, buildStartup, compile } from './build-native.js';
 buildNative();
 buildStartup();
 const launcher = path.join(root, 'build', '轻触启动器.exe');
-compile(path.join(root, 'native', 'Launcher.cs'), launcher, ['System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Web.Extensions.dll'], 'winexe');
+compile(path.join(root, 'native', 'Launcher.cs'), launcher, ['System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Web.Extensions.dll'], 'winexe', { icon: path.join(root, 'public', 'favicon.ico') });
 if (process.argv.includes('--launcher-only')) { fs.copyFileSync(launcher, path.join(root, '轻触启动器.exe')); console.log('一键启动程序已生成。'); process.exit(0); }
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('程序版本格式无效。');

@@ -40,10 +40,11 @@ async function createPage() {
   const current = await context.newPage(); page = current; current.on('pageerror', error => errors.push(error.message));
   await current.route(`${origin}/**`, async route => {
     const name = new URL(route.request().url()).pathname;
-    const allowed = ['index.html','app.js','connection.js','gestures.js','qr.js','native-bridge.js','storage.js','clipboard.js','clipboard-protocol.js','release.js','repeat.js','style.css'];
+    const allowed = ['index.html','app.js','connection.js','gestures.js','qr.js','native-bridge.js','storage.js','clipboard.js','clipboard-protocol.js','release.js','repeat.js','style.css','icon.svg','icon.png','favicon.ico'];
     const file = name === '/vendor/jsqr.js' ? 'node_modules/jsqr/dist/jsQR.js' : allowed.includes(name.slice(1)) ? `public/${name.slice(1)}` : null;
     if (!file) return route.fulfill({ status: 404, body: '' });
-    await route.fulfill({ body: fs.readFileSync(file), contentType: name.endsWith('.html') ? 'text/html; charset=utf-8' : name.endsWith('.css') ? 'text/css' : 'text/javascript', headers: { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; frame-src 'none'" } });
+    const contentType = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' }[path.extname(name)];
+    await route.fulfill({ body: fs.readFileSync(file), contentType, headers: { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; frame-src 'none'" } });
   });
   await current.exposeBinding('testNativePost', async (_source, raw) => {
     const request = JSON.parse(raw), p = request.params;
@@ -108,6 +109,7 @@ try {
   await check('APK 本地页面的原生桥接入口、独立存储与两台电脑配对', async () => {
     await pair(a); await pair(b); assert.equal(state['lan-touchpad.devices.v1'].length, 2);
     await page.waitForFunction(version => document.querySelector('#client-version').textContent === `安卓应用 v${version}`, CLIENT_VERSION);
+    await page.waitForFunction(() => { const icon = document.querySelector('img.pad-symbol'); return icon?.complete && icon.naturalWidth > 0; });
     assert.equal(await page.textContent('#target-version'), `当前电脑服务 v${CLIENT_VERSION}`);
     assert.equal(await page.evaluate(() => localStorage.length), 0);
     assert.equal([...a.service.sessions].filter(s => s.authenticated).length, 1); assert.equal([...b.service.sessions].filter(s => s.authenticated).length, 1);

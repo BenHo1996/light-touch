@@ -127,6 +127,9 @@ export function createService(options) {
     ['/admin', ['public/admin.html', 'text/html; charset=utf-8']],
     ...['app.js', 'connection.js', 'gestures.js', 'qr.js', 'admin.js', 'native-bridge.js', 'storage.js', 'clipboard.js', 'clipboard-protocol.js', 'release.js'].map(name => [`/${name}`, [`public/${name}`, 'text/javascript; charset=utf-8']]),
     ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
+    ['/icon.svg', ['public/icon.svg', 'image/svg+xml']],
+    ['/icon.png', ['public/icon.png', 'image/png']],
+    ['/favicon.ico', ['public/favicon.ico', 'image/x-icon']],
     ['/downloads/lan-touchpad-android.apk', ['downloads/lan-touchpad-android.apk', 'application/vnd.android.package-archive']],
     [`/downloads/${androidName}`, [`downloads/${androidName}`, 'application/vnd.android.package-archive']],
     ['/vendor/jsqr.js', ['node_modules/jsqr/dist/jsQR.js', 'text/javascript; charset=utf-8']]

@@ -4,7 +4,7 @@ $taskSource = (Resolve-Path -LiteralPath $SourceRoot).Path
 $taskDestination = (Resolve-Path -LiteralPath $Destination).Path
 $taskDistRoot = Join-Path $taskSource 'dist'
 if (-not $taskDestination.StartsWith($taskDistRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw '程序包目录必须在项目的 dist 子目录中。' }
-foreach ($taskEntry in @('server', 'public', 'native', 'scripts', 'docs', '启动.ps1', '打开管理界面.ps1', 'config.example.json', 'README.md', 'THIRD-PARTY.md', 'package.json')) {
+foreach ($taskEntry in @('server', 'public', 'native', 'scripts', 'docs', '启动.ps1', '打开管理界面.ps1', 'config.example.json', 'README.md', 'LICENSE.md', 'NOTICE', 'THIRD-PARTY.md', 'package.json')) {
     Copy-Item -LiteralPath (Join-Path $taskSource $taskEntry) -Destination (Join-Path $taskDestination $taskEntry) -Recurse
 }
 $taskVersion = (Get-Content -LiteralPath (Join-Path $taskSource 'package.json') -Raw | ConvertFrom-Json).version

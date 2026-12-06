@@ -16,6 +16,9 @@ assert.ok(!fs.existsSync(path.join(folder, 'data')));
 assert.ok(!fs.existsSync(path.join(folder, 'config.json')));
 assert.ok(!fs.existsSync(path.join(folder, 'node_modules', 'playwright-core')));
 assert.ok(fs.existsSync(path.join(folder, 'runtime', 'LICENSE.txt')));
+for (const file of ['LICENSE.md', 'NOTICE', 'THIRD-PARTY.md', 'public/icon.svg', 'public/icon.png', 'public/favicon.ico']) {
+  assert.deepEqual(fs.readFileSync(path.join(folder, file)), fs.readFileSync(path.resolve(file)), `程序包资源应与源码一致：${file}`);
+}
 assert.ok(fs.existsSync(path.join(folder, 'build', 'Startup.exe')));
 assert.ok(fs.existsSync(path.join(folder, 'downloads', 'lan-touchpad-android.apk')));
 assert.ok(!fs.existsSync(path.join(folder, '.private')));
@@ -69,7 +72,7 @@ try {
   const managementPage = await (await fetch(`${origin}/admin`)).text();
   assert.ok(managementPage.includes('id="startup-enabled"')); assert.ok(managementPage.includes('id="startup-save"'));
   assert.ok(!first.output().includes(token));
-  for (const route of ['/', '/admin', '/app.js', '/native-bridge.js', '/storage.js', '/clipboard.js', '/clipboard-protocol.js', '/release.js', '/vendor/jsqr.js', '/downloads/lan-touchpad-android.apk']) assert.equal((await fetch(`${origin}${route}`)).status, 200);
+  for (const route of ['/', '/admin', '/app.js', '/native-bridge.js', '/storage.js', '/clipboard.js', '/clipboard-protocol.js', '/release.js', '/icon.svg', '/icon.png', '/favicon.ico', '/vendor/jsqr.js', '/downloads/lan-touchpad-android.apk']) assert.equal((await fetch(`${origin}${route}`)).status, 200);
   assert.throws(() => JSON.parse(fs.readFileSync(path.join(dataDir, 'identity.dat'), 'utf8')));
   await stop(); const second = await start(); assert.equal(second.info.id, first.info.id); await stop();
   backgroundLauncher = spawn(path.join(folder, '轻触启动器.exe'), ['--background'], { cwd: os.tmpdir(), windowsHide: true, stdio: 'ignore' });

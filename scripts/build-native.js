@@ -21,10 +21,10 @@ export function buildNative() {
   compile(sources, nativePath, ['System.Web.Extensions.dll', 'System.Security.dll', 'System.Windows.Forms.dll']);
   return nativePath;
 }
-export function compile(source, output, references = [], target = 'exe') {
+export function compile(source, output, references = [], target = 'exe', options = {}) {
   const compiler = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
   if (!fs.existsSync(compiler)) throw new Error('未找到 Windows .NET Framework 4 编译器。请安装 Windows 的 .NET Framework 4.8 组件。');
-  const result = spawnSync(compiler, ['/nologo', '/optimize+', `/target:${target}`, `/out:${output}`, ...references.map(r => `/reference:${r}`), ...[source].flat()], { encoding: 'utf8', windowsHide: true });
+  const result = spawnSync(compiler, ['/nologo', '/optimize+', `/target:${target}`, `/out:${output}`, ...(options.icon ? [`/win32icon:${options.icon}`] : []), ...references.map(r => `/reference:${r}`), ...[source].flat()], { encoding: 'utf8', windowsHide: true });
   if (result.status !== 0) throw new Error(`无法编译本地输入程序：${result.stdout || result.stderr}`);
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

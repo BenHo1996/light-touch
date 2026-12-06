@@ -13,7 +13,7 @@ $env:GRADLE_USER_HOME = Join-Path $taskTools 'gradle-cache'
 if (-not (Test-Path -LiteralPath (Join-Path $env:ANDROID_HOME 'platforms\android-35\android.jar'))) { & (Join-Path $PSScriptRoot 'android-sdk.ps1') }
 $taskAssets = Join-Path $taskRoot 'android\app\src\main\assets'
 New-Item -ItemType Directory -Path (Join-Path $taskAssets 'vendor') -Force | Out-Null
-foreach ($taskFile in @('index.html','style.css','app.js','connection.js','gestures.js','qr.js','native-bridge.js','storage.js','clipboard.js','clipboard-protocol.js','release.js','repeat.js')) {
+foreach ($taskFile in @('index.html','style.css','app.js','connection.js','gestures.js','qr.js','native-bridge.js','storage.js','clipboard.js','clipboard-protocol.js','release.js','repeat.js','icon.svg','icon.png','favicon.ico')) {
     Copy-Item -LiteralPath (Join-Path $taskRoot ('public\' + $taskFile)) -Destination (Join-Path $taskAssets $taskFile) -Force
 }
 Copy-Item -LiteralPath (Join-Path $taskRoot 'node_modules\jsqr\dist\jsQR.js') -Destination (Join-Path $taskAssets 'vendor\jsqr.js') -Force
@@ -26,6 +26,8 @@ if ($DebugBuild) {
     }
 }
 Copy-Item -LiteralPath (Join-Path $taskRoot 'THIRD-PARTY.md') -Destination (Join-Path $taskAssets 'THIRD-PARTY.md') -Force
+Copy-Item -LiteralPath (Join-Path $taskRoot 'LICENSE.md') -Destination (Join-Path $taskAssets 'LICENSE.md') -Force
+Copy-Item -LiteralPath (Join-Path $taskRoot 'NOTICE') -Destination (Join-Path $taskAssets 'NOTICE') -Force
 if (Test-Path -LiteralPath (Join-Path $taskRoot 'docs\licenses')) { Copy-Item -LiteralPath (Join-Path $taskRoot 'docs\licenses') -Destination $taskAssets -Recurse -Force }
 if (-not $DebugBuild) {
     $taskSigning = Join-Path $taskRoot '.private\android-signing'
