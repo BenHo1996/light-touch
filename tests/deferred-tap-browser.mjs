@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { fixture } from './helpers.js';
 
@@ -6,6 +8,7 @@ let a, b, browser, context, page, cdp;
 const results = [], errors = [];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 let nextPointerId = 1;
+const tapDelayOptions = [150, 200, 250, 300, 350];
 
 const buttonEvents = f => f.bridge.events.filter(event => event.op === 'button');
 const leftEvents = (f, start = 0) => buttonEvents(f).slice(start).filter(event => event.button === 'left');
@@ -24,6 +27,25 @@ async function check(name, action) {
   await action();
   results.push(name);
   console.log(`通过：${name}`);
+}
+
+async function openSettings() {
+  await page.locator('#settings-open').evaluate(node => node.click());
+  await page.waitForFunction(() => document.getElementById('settings-dialog').open);
+}
+
+async function chooseTapDelay(value) {
+  await page.locator('[name="tapDelayMs"]').selectOption(String(value));
+  await page.waitForFunction(expected => {
+    const settings = JSON.parse(localStorage.getItem('lan-touchpad.settings.v1') || '{}');
+    return typeof settings.tapDelayMs === 'number' && settings.tapDelayMs === expected;
+  }, value);
+}
+
+async function setTapDelay(value) {
+  await openSettings();
+  await chooseTapDelay(value);
+  await closeDialog('settings-dialog');
 }
 
 async function touch(type, points = []) {
@@ -128,6 +150,107 @@ try {
   await page.goto(a.base);
   await page.waitForSelector('#touchpad.ready');
   cdp = await context.newCDPSession(page);
+
+  await check('设置页提供五档点击等待时间，旧配置缺少字段时默认选择250毫秒', async () => {
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lan-touchpad.settings.v1')).tapDelayMs), undefined);
+    await openSettings();
+    const selector = page.locator('[name="tapDelayMs"]');
+    assert.equal(await selector.inputValue(), '250');
+    assert.deepEqual(await selector.locator('option').evaluateAll(nodes => nodes.map(node => [node.value, node.textContent.trim()])), [
+      ['150', '1 档 · 150 毫秒'],
+      ['200', '2 档 · 200 毫秒'],
+      ['250', '3 档 · 250 毫秒（默认）'],
+      ['300', '4 档 · 300 毫秒'],
+      ['350', '5 档 · 350 毫秒']
+    ]);
+    await closeDialog('settings-dialog');
+  });
+
+  await check('非法延迟配置在设置页回退到250毫秒', async () => {
+    await page.evaluate(() => {
+      const settings = JSON.parse(localStorage.getItem('lan-touchpad.settings.v1'));
+      settings.tapDelayMs = 175;
+      localStorage.setItem('lan-touchpad.settings.v1', JSON.stringify(settings));
+    });
+    await page.reload();
+    await page.waitForSelector('#touchpad.ready');
+    await openSettings();
+    assert.equal(await page.locator('[name="tapDelayMs"]').inputValue(), '250');
+    await chooseTapDelay(250);
+    await closeDialog('settings-dialog');
+  });
+
+  await check('五档选择均以数字保存，刷新后恢复已选档位', async () => {
+    for (const value of tapDelayOptions) {
+      await openSettings();
+      await chooseTapDelay(value);
+      assert.equal(await page.locator('[name="tapDelayMs"]').inputValue(), String(value));
+      assert.equal(await page.evaluate(() => typeof JSON.parse(localStorage.getItem('lan-touchpad.settings.v1')).tapDelayMs), 'number');
+      await closeDialog('settings-dialog');
+    }
+    await page.reload();
+    await page.waitForSelector('#touchpad.ready');
+    await openSettings();
+    assert.equal(await page.locator('[name="tapDelayMs"]').inputValue(), '350');
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lan-touchpad.settings.v1')).tapDelayMs), 350);
+    await closeDialog('settings-dialog');
+    await setTapDelay(250);
+    await openSettings();
+    const screenshotPath = path.resolve('test-results', 'tap-delay-settings.png');
+    fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
+    await page.screenshot({ path: screenshotPath });
+    await closeDialog('settings-dialog');
+  });
+
+  for (const delay of tapDelayOptions) {
+    await check(delay + '毫秒档的首次轻点按所选时间延迟并只点击一次', async () => {
+      await selectFixture(a);
+      await setTapDelay(delay);
+      await setMode('doubleTap');
+      const before = buttonEvents(a).length, started = Date.now();
+      await tap(a);
+      await pause(Math.max(35, delay - 75));
+      assert.deepEqual(buttonEvents(a).slice(before), []);
+      await assertSequence(a, before, [true, false]);
+      const elapsed = Date.now() - started;
+      assert.ok(elapsed >= delay - 70 && elapsed <= delay + 90, '点击时间与' + delay + '毫秒档不符：' + elapsed + 'ms');
+      await pause(430);
+      assert.deepEqual(leftEvents(a, before).map(event => event.down), [true, false]);
+    });
+
+    await check(delay + '毫秒档内的第二次触摸进入双击滚动且不误点击', async () => {
+      await setTapDelay(delay);
+      await setMode('doubleTap');
+      const point = await padPoint(), beforeEvents = a.bridge.events.length, beforeButtons = buttonEvents(a).length;
+      const first = nextPointerId++;
+      await touch('touchStart', [[first, point.x, point.y]]);
+      await touch('touchEnd');
+      await pause(Math.max(25, delay - 70));
+      const second = nextPointerId++;
+      await touch('touchStart', [[second, point.x, point.y]]);
+      await pause(40);
+      await touch('touchMove', [[second, point.x, point.y + 30]]);
+      await waitFor(() => scrollEvents(a, beforeEvents).some(event => event.y !== 0));
+      await touch('touchEnd');
+      await pause(90);
+      const events = a.bridge.events.slice(beforeEvents);
+      assert.deepEqual(buttonEvents(a).slice(beforeButtons), []);
+      assert.ok(events.some(event => event.op === 'scroll' && event.y !== 0));
+      assert.equal(events.some(event => event.op === 'move'), false);
+    });
+  }
+
+  await check('切换点击等待档位会取消已有的暂存点击', async () => {
+    await setTapDelay(250);
+    await setMode('doubleTap');
+    const pending = await beginPendingTap(a);
+    await page.locator('#settings-dialog').evaluate(node => node.showModal());
+    await page.waitForFunction(() => document.getElementById('settings-dialog').open);
+    await chooseTapDelay(200);
+    await noLateClick(pending.startA, pending.startB);
+    await closeDialog('settings-dialog');
+    await setTapDelay(250);
+  });
 
   for (const mode of ['doubleTap', 'both']) {
     await check(`${mode}模式首次轻点延迟250毫秒后只点击一次`, async () => {

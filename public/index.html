@@ -35,6 +35,8 @@
     <label class="toggle"><span>边缘持续移动</span><input name="edgeMove" type="checkbox"></label>
     <label>边缘判定范围 <output id="edgeRangePercent-value"></output><input name="edgeRangePercent" type="range" min="5" max="30" step="5"></label>
     <label>垂直滚动手势<select name="verticalScroll"><option value="doubleTap">双击后按住并滑动</option><option value="twoFinger">双指滑动</option><option value="both">两种方式</option></select></label>
+    <label>点击等待时间<select name="tapDelayMs" aria-describedby="tap-delay-help"><option value="150">1 档 · 150 毫秒</option><option value="200">2 档 · 200 毫秒</option><option value="250">3 档 · 250 毫秒（默认）</option><option value="300">4 档 · 300 毫秒</option><option value="350">5 档 · 350 毫秒</option></select></label>
+    <p id="tap-delay-help" class="small muted">等待越短，单击响应越快，两次触摸的识别时间也越短。设置自动保存，长按拖动仍为约半秒。只使用双指滚动时，单指轻点立即发送。</p>
     <label>快进与快退长按频率<select id="seek-rate"><option value="0.5">每 2 秒一次</option><option value="1">每秒一次</option><option value="2">每秒两次</option></select></label>
     <label class="toggle"><span>水平滚动反向</span><input name="reverseScrollX" type="checkbox"></label><label class="toggle"><span>垂直滚动反向</span><input name="reverseScrollY" type="checkbox"></label><label class="toggle"><span>轻点点击</span><input name="tap" type="checkbox"></label><label class="toggle"><span>长按拖动</span><input name="drag" type="checkbox"></label><label>双指横向手势<select name="horizontal"><option value="navigate">返回 / 前进</option><option value="scroll">水平滚动</option></select></label><label class="toggle"><span>反转导航方向</span><input name="reverseNavigation" type="checkbox"></label></form><section class="clipboard-settings"><h3>共享文本剪贴板</h3><label class="toggle"><span>与当前电脑自动同步</span><input id="clipboard-enabled" type="checkbox"></label><p id="clipboard-status" class="small message" role="status">共享剪贴板已关闭。</p></section></dialog>
   <dialog id="media-dialog" class="sheet media-sheet" aria-labelledby="media-heading">
@@ -64,7 +66,8 @@
     <section id="help-pair"><h3>连接与多台电脑</h3><p>每台 Windows 电脑分别启动服务，在电脑管理界面生成配对二维码。手机打开设备菜单，选择添加设备，扫描二维码后发起请求，再到电脑端确认。也可选择二维码图片在本机识别，或手动填写地址和 12 位配对码。二维码短时有效且仅可使用一次，过期后请刷新。</p><p>安卓扫码页面固定竖屏，首次使用时申请相机权限。扫描结束、取消或拒绝权限后返回主页面，保留原有方向设置。网页客户端在局域网 HTTP 下可能无法直接使用相机，可拍照或选择图片识别。识别资源随应用提供，无需互联网。</p><p>手机可同时连接多台电脑。主机按钮按侧边栏顺序循环切换，跳过离线、暂停、授权失效和手动断开的电脑，也可从侧边栏指定目标。切换时停止旧设备的手势、清理待发送位移并释放按键，未提交文字按电脑分别保留。编辑电脑可修改显示名称与地址；电脑 IP 或端口变化后更新地址并确认仍是原电脑。</p><p>安卓设备列表、设置与凭据使用 Android Keystore 加密保存在应用私有目录。断线、关闭应用和重启手机后保留配对，回到前台自动重新连接；手动断开的电脑需要手动重连。卸载、清除应用数据、密钥丢失或电脑撤销授权后需要重新配对。网页设备列表保存在当前浏览器的当前页面来源中，请固定使用同一入口。</p></section>
     <section id="help-gestures"><h3>触控板手势</h3>
       <p>单指移动控制鼠标，轻点为左键点击，连续轻点两次为双击，双指轻点为右键。发送左键和右键点击时提供轻微震动。单指一直按住约半秒后移动可拖动，抬手释放。</p>
-      <p>垂直滚动默认使用单指方式。第一次轻点抬起后暂存 250 毫秒，期间没有第二次按下则发送单击。在此期间于相近位置再次按下，快速抬起且没有明显滑动则发送双击，按住并上下或左右滑动则只滚动。第二次按住时可以先停留，期间不会发送点击，长时间按住后未滑动便抬起会取消本次操作。开始滚动时手机会轻微震动提示。单指一直按住的长按拖动保持原有等待时间。</p>
+      <p>垂直滚动默认使用单指方式。第一次轻点抬起后按所选点击等待时间暂存，期间没有第二次按下则发送单击。在此期间于相近位置再次按下，快速抬起且没有明显滑动则发送双击，按住并上下或左右滑动则只滚动。第二次按住时可以先停留，期间不会发送点击，长时间按住后未滑动便抬起会取消本次操作。开始滚动时手机会轻微震动提示。</p>
+      <p>点击等待时间可选 150、200、250、300、350 毫秒五档，默认 250 毫秒，设置自动保存。等待越短，单击响应越快，两次触摸的识别时间也越短。修改设置会清除暂存点击，下一次手势使用新档位。单指一直按住仍在约 480 毫秒后进入拖动。</p>
       <p>设置中可改为双指滚动或同时使用两种方式。只使用双指滚动时，单指轻点立即发送。双指张开或捏合通过 Ctrl 加滚轮缩放，实际效果由电脑应用决定。触摸取消、旋转屏幕、打开面板、失焦、进入后台、断线或切换电脑时会清除暂存点击。</p>
       <p>鼠标移动加速默认开启，适用于普通移动和长按拖动。同一方向快速滑动时，移动倍率随速度平滑增加，最高为基础灵敏度的 2.5 倍；慢速滑动、暂停或反向后恢复基础灵敏度。关闭后使用固定灵敏度。边缘转向、滚动和缩放保持各自的速度设置，开关自动保存。</p>
       <p>鼠标灵敏度范围为 0.4–5.0 倍，默认 1.4 倍；滚动速度范围为 0.5–10.0 倍，默认 1.5 倍；缩放速度范围为 0.5–5.0 倍，默认 1.0 倍。双指滑动、双击后拖拽滚动和边缘持续滚动共用滚动速度，横向与纵向均生效。</p>

@@ -115,6 +115,38 @@ try {
     assert.equal(await page.evaluate(() => localStorage.length), 0);
     assert.equal([...a.service.sessions].filter(s => s.authenticated).length, 1); assert.equal([...b.service.sessions].filter(s => s.authenticated).length, 1);
   });
+  await check('五档点击等待时间以数字写入原生状态，页面重开后恢复选择', async () => {
+    await page.click('#settings-open');
+    const selector = page.locator('[name="tapDelayMs"]');
+    assert.equal(await selector.inputValue(), '250');
+    assert.deepEqual(await selector.locator('option').evaluateAll(nodes => nodes.map(node => [node.value, node.textContent.trim()])), [
+      ['150', '1 档 · 150 毫秒'],
+      ['200', '2 档 · 200 毫秒'],
+      ['250', '3 档 · 250 毫秒（默认）'],
+      ['300', '4 档 · 300 毫秒'],
+      ['350', '5 档 · 350 毫秒']
+    ]);
+    for (const value of [150, 200, 250, 300, 350]) {
+      await selector.selectOption(String(value));
+      await waitFor(() => typeof state['lan-touchpad.settings.v1']?.tapDelayMs === 'number' && state['lan-touchpad.settings.v1'].tapDelayMs === value);
+      assert.equal(await selector.inputValue(), String(value));
+      assert.equal(typeof state['lan-touchpad.settings.v1'].tapDelayMs, 'number');
+    }
+    await closeDialog('settings-dialog');
+    await page.close();
+    for (const socket of sockets.values()) socket.terminate();
+    sockets.clear();
+    await createPage();
+    await page.waitForSelector('#touchpad.ready');
+    await page.click('#settings-open');
+    assert.equal(await page.locator('[name="tapDelayMs"]').inputValue(), '350');
+    assert.equal(state['lan-touchpad.settings.v1'].tapDelayMs, 350);
+    await closeDialog('settings-dialog');
+    await page.click('#settings-open');
+    await page.locator('[name="tapDelayMs"]').selectOption('250');
+    await waitFor(() => state['lan-touchpad.settings.v1']?.tapDelayMs === 250);
+    await closeDialog('settings-dialog');
+  });
   await check('输入仅发送给侧边栏选中的电脑，后台释放，前台凭据重连', async () => {
     await page.click('#keyboard-open'); await page.fill('#text-input', '应用发送到 B'); await page.click('#send-text');
     await waitFor(() => b.bridge.events.some(e => e.op === 'text')); assert.ok(!a.bridge.events.some(e => e.text === '应用发送到 B'));

@@ -1,8 +1,13 @@
-export const defaultSettings = Object.freeze({ sensitivity: 1.4, pointerAcceleration: true, scrollSpeed: 1.5, zoomSpeed: 1, reverseScrollX: false, reverseScrollY: false, tap: true, drag: true, edgeMove: false, edgeRangePercent: 10, verticalScroll: 'doubleTap', horizontal: 'navigate', reverseNavigation: false });
+export const defaultSettings = Object.freeze({ sensitivity: 1.4, pointerAcceleration: true, scrollSpeed: 1.5, zoomSpeed: 1, reverseScrollX: false, reverseScrollY: false, tap: true, tapDelayMs: 250, drag: true, edgeMove: false, edgeRangePercent: 10, verticalScroll: 'doubleTap', horizontal: 'navigate', reverseNavigation: false });
+export const tapDelayOptions = Object.freeze([150, 200, 250, 300, 350]);
 
 const pointerAccelerationProfile = { slowSpeed: 0.12, fullSpeed: 1.2, maxGain: 2.5, pauseMs: 120, sampleFloorMs: 8, riseMs: 40, fallMs: 24 };
 const edgeSteeringProfile = Object.freeze({ threshold: 3, referenceSpeed: 0.18, maxRatio: Math.sqrt(3), sampleWindowMs: 64, smoothingMs: 24, holdMs: 32, settleMs: 96 });
-const tapProfile = Object.freeze({ intervalMs: 250, durationMs: 320, range: 48 });
+const tapProfile = Object.freeze({ durationMs: 320, range: 48 });
+
+export function normalizeTapDelayMs(value) {
+  return tapDelayOptions.includes(value) ? value : defaultSettings.tapDelayMs;
+}
 
 export function normalizeGestureSettings(value = {}) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -11,6 +16,7 @@ export function normalizeGestureSettings(value = {}) {
     settings[key] = Number.isFinite(source[key]) ? Math.max(minimum, Math.min(maximum, source[key])) : defaultSettings[key];
   }
   settings.pointerAcceleration = typeof source.pointerAcceleration === 'boolean' ? source.pointerAcceleration : defaultSettings.pointerAcceleration;
+  settings.tapDelayMs = normalizeTapDelayMs(source.tapDelayMs);
   for (const key of ['reverseScrollX', 'reverseScrollY']) {
     settings[key] = typeof source[key] === 'boolean' ? source[key] : source.natural === false;
   }
@@ -47,13 +53,13 @@ export class GestureMachine {
   }
   deferTap(x, y) {
     this.clearPendingTap();
-    const tap = { at: this.now(), x, y };
+    const tap = { at: this.now(), x, y, intervalMs: normalizeTapDelayMs(this.settings.tapDelayMs) };
     this.pendingTap = tap;
     this.tapTimer = this.schedule(() => {
       if (this.pendingTap !== tap) return;
       if (this.mode !== 'idle' || this.points.size) { this.clearPendingTap(); return; }
       this.sendPendingTap();
-    }, tapProfile.intervalMs);
+    }, tap.intervalMs);
   }
   resetPointerMotion(at = this.now()) { this.pointerMotion = { at, x: 0, y: 0, gain: 1 }; }
   pointerMultiplier(dx, dy, at) {
@@ -261,7 +267,7 @@ export class GestureMachine {
     if (this.points.size === 1 && this.mode === 'idle') {
       this.history = []; this.edgeLatched = false;
       const now = this.now(), previousTap = this.pendingTap;
-      const canScrollFromTap = this.settings.tap && this.settings.verticalScroll !== 'twoFinger' && previousTap && now - previousTap.at < tapProfile.intervalMs && Math.hypot(x - previousTap.x, y - previousTap.y) <= tapProfile.range;
+      const canScrollFromTap = this.settings.tap && this.settings.verticalScroll !== 'twoFinger' && previousTap && now - previousTap.at < previousTap.intervalMs && Math.hypot(x - previousTap.x, y - previousTap.y) <= tapProfile.range;
       if (canScrollFromTap) this.clearPendingTap(); else this.sendPendingTap();
       this.mode = canScrollFromTap ? 'doubleTapPending' : 'pending'; this.started = now;
       if (this.settings.drag && !canScrollFromTap) this.timer = this.schedule(() => {

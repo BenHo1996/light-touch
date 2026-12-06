@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GestureMachine, normalizeGestureSettings } from '../public/gestures.js';
+import { GestureMachine, normalizeGestureSettings, normalizeTapDelayMs, tapDelayOptions } from '../public/gestures.js';
 function setup(settings) {
   let now = 0, nextTimer = 0; const timers = new Map(), events = [];
   const machine = new GestureMachine(event => events.push(event), settings, {
@@ -49,6 +49,102 @@ test('第一次轻点在 250ms 内没有第二次按下时只发送一次点击'
   assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
   advance(1000);
   assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
+});
+
+test('点击等待时间只接受五个数值档位，旧配置和非法值默认使用 250ms', () => {
+  assert.deepEqual(tapDelayOptions, [150, 200, 250, 300, 350]);
+  for (const value of tapDelayOptions) assert.equal(normalizeTapDelayMs(value), value);
+  for (const value of [undefined, null, '150', '250', NaN, Infinity, -Infinity, true, {}, [], 0, 149, 151, 200.5]) {
+    assert.equal(normalizeTapDelayMs(value), 250);
+    assert.equal(normalizeGestureSettings({ tapDelayMs: value }).tapDelayMs, 250);
+  }
+  for (const source of [{}, null, undefined]) assert.equal(normalizeGestureSettings(source).tapDelayMs, 250);
+  for (const value of tapDelayOptions) assert.equal(normalizeGestureSettings({ tapDelayMs: value }).tapDelayMs, value);
+});
+
+for (const intervalMs of tapDelayOptions) {
+  test(`${intervalMs}ms 点击等待时间按时发送单击并识别边界双击`, () => {
+    const waiting = setup({ tapDelayMs: intervalMs });
+    waiting.g.down(1, 10, 10); waiting.g.up(1, 10, 10);
+    waiting.advance(intervalMs - 1);
+    assert.deepEqual(waiting.events, []);
+    waiting.advance(1);
+    assert.deepEqual(waiting.events, [{ op: 'click', button: 'left' }]);
+    waiting.advance(intervalMs);
+    assert.deepEqual(waiting.events, [{ op: 'click', button: 'left' }]);
+
+    const doubleTap = setup({ tapDelayMs: intervalMs });
+    doubleTap.g.down(1, 10, 10); doubleTap.g.up(1, 10, 10);
+    doubleTap.advance(intervalMs - 1);
+    doubleTap.g.down(2, 10, 10); doubleTap.g.up(2, 10, 10);
+    assert.deepEqual(doubleTap.events, [
+      { op: 'click', button: 'left' }, { op: 'click', button: 'left' }
+    ]);
+
+    for (const delay of [intervalMs, intervalMs + 1]) {
+      const separateTaps = setup({ tapDelayMs: intervalMs });
+      separateTaps.g.down(1, 10, 10); separateTaps.g.up(1, 10, 10);
+      separateTaps.advance(delay);
+      assert.deepEqual(separateTaps.events, [{ op: 'click', button: 'left' }]);
+      separateTaps.g.down(2, 10, 10); separateTaps.g.up(2, 10, 10);
+      assert.deepEqual(separateTaps.events, [{ op: 'click', button: 'left' }]);
+      separateTaps.advance(intervalMs - 1);
+      assert.deepEqual(separateTaps.events, [{ op: 'click', button: 'left' }]);
+      separateTaps.advance(1);
+      assert.deepEqual(separateTaps.events, [
+        { op: 'click', button: 'left' }, { op: 'click', button: 'left' }
+      ]);
+    }
+  });
+
+  test(`${intervalMs}ms 双击识别中长按或滚动不会补发单击`, () => {
+    const held = setup({ tapDelayMs: intervalMs });
+    held.g.down(1, 100, 100); held.g.up(1, 100, 100);
+    held.advance(intervalMs - 1);
+    held.g.down(2, 100, 100);
+    held.advance(1);
+    assert.deepEqual(held.events, []);
+    held.advance(320);
+    held.g.up(2, 100, 100);
+    held.advance(intervalMs);
+    assert.deepEqual(held.events, []);
+
+    const scrolled = setup({ tapDelayMs: intervalMs, verticalScroll: 'both' });
+    scrolled.g.down(1, 100, 100); scrolled.g.up(1, 100, 100);
+    scrolled.advance(intervalMs - 1);
+    scrolled.g.down(2, 100, 100);
+    scrolled.g.move(2, 101, 78); scrolled.g.move(2, 102, 68); scrolled.g.move(2, 105, 50);
+    scrolled.g.up(2, 105, 50);
+    scrolled.advance(intervalMs * 2);
+    assert.ok(scrolled.events.some(event => event.op === 'scroll'));
+    assert.equal(scrolled.events.filter(event => event.op === 'click').length, 0);
+  });
+}
+
+test('取消暂存点击后清除旧计时器，后续手势使用更新后的等待时间', () => {
+  const { g, events, advance } = setup({ tapDelayMs: 150 });
+  g.down(1, 10, 10); g.up(1, 10, 10);
+  g.cancel();
+  g.settings.tapDelayMs = 350;
+  advance(500);
+  assert.deepEqual(events, []);
+
+  g.down(2, 10, 10); g.up(2, 10, 10);
+  advance(349);
+  assert.deepEqual(events, []);
+  advance(1);
+  assert.deepEqual(events, [{ op: 'click', button: 'left' }]);
+});
+
+test('暂存期间直接修改设置时，当前手势沿用第一次轻点的等待时间', () => {
+  const { g, events, advance } = setup({ tapDelayMs: 250 });
+  g.down(1, 10, 10); g.up(1, 10, 10);
+  g.settings.tapDelayMs = 150;
+  advance(200);
+  g.down(2, 10, 10); g.up(2, 10, 10);
+  assert.deepEqual(events, [
+    { op: 'click', button: 'left' }, { op: 'click', button: 'left' }
+  ]);
 });
 
 test('第二次按下会立即取消暂存点击，按住期间不会发送点击', () => {

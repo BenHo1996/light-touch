@@ -1,5 +1,5 @@
 import { ConnectionHub, pairRequest, normalizeAddress } from './connection.js';
-import { GestureMachine, defaultSettings, normalizeEdgeRangePercent, normalizeGestureSettings } from './gestures.js';
+import { GestureMachine, defaultSettings, normalizeEdgeRangePercent, normalizeGestureSettings, normalizeTapDelayMs } from './gestures.js';
 import { CameraScanner, decodeFile, parsePairing } from './qr.js';
 import { isAndroidApp, nativeCall } from './native-bridge.js';
 import { createClientStore } from './storage.js';
@@ -338,8 +338,9 @@ settingsForm.addEventListener('input', () => {
   cancelGesture();
   for (const key of Object.keys(defaultSettings)) {
     const input = settingsForm.elements.namedItem(key);
-    settings[key] = input.type === 'checkbox' ? input.checked : input.type === 'range' ? Number(input.value) : input.value;
+    settings[key] = input.type === 'checkbox' ? input.checked : (input.type === 'range' || key === 'tapDelayMs') ? Number(input.value) : input.value;
     if (key === 'edgeRangePercent') { settings[key] = normalizeEdgeRangePercent(settings[key]); input.value = settings[key]; }
+    if (key === 'tapDelayMs') { settings[key] = normalizeTapDelayMs(settings[key]); input.value = String(settings[key]); }
     if ($(`${key}-value`)) $(`${key}-value`).value = settingLabel(key, settings[key]);
   }
   gestures.settings = { ...settings }; write(settingsKey, settings);
