@@ -326,7 +326,7 @@ export function createService(options) {
         }
         s.lastSeq = message.seq;
         const epoch = message.epoch;
-        if (!allowed || !s.active || epoch !== s.epoch) { send(s, { type: 'ack', seq: message.seq, ok: false, error: allowed ? '请重新选择电脑。' : '电脑已暂停远程输入。' }); return; }
+        if (!allowed || !s.active || epoch !== s.epoch) { send(s, { type: 'ack', seq: message.seq, epoch: Number.isSafeInteger(epoch) && epoch < s.epoch ? epoch : s.epoch, ok: false, error: allowed ? '请重新选择电脑。' : '电脑已暂停远程输入。' }); return; }
         if (s.queued >= 32) { await release(s); send(s, { type: 'ack', seq: message.seq, ok: false, error: '输入过多，已清理待发送操作。请重新选择电脑。' }); return; }
         if (message.command.op === 'text' && !rate(`text:${s.id}`, 10, 1000)) { send(s, { type: 'ack', seq: message.seq, ok: false, error: '文字发送过于频繁，请稍后重试。' }); return; }
         if (['media', 'video', 'videoConfirm', 'audioMute', 'audioState', 'window'].includes(message.command.op) && !rate(`media:${s.id}`, 12, 1000)) { send(s, { type: 'ack', seq: message.seq, ok: false, error: '媒体操作过于频繁，请稍后重试。' }); return; }
@@ -338,11 +338,13 @@ export function createService(options) {
         try {
           const result = await input.execute(s, message.command, () => !s.dead && allowed && s.active && s.epoch === epoch && Boolean(clientFor(s)));
           lastError = '';
-          send(s, { type: 'ack', seq: message.seq, ok: true, result });
+          send(s, { type: 'ack', seq: message.seq, epoch, ok: true, result });
         } catch (error) {
+          if (s.dead || epoch !== s.epoch) { send(s, { type: 'ack', seq: message.seq, epoch, ok: false, error: '操作已取消。' }); return; }
           lastError = error.message;
-          await release(s);
-          send(s, { type: 'ack', seq: message.seq, ok: false, error: error.message });
+          const releasing = release(s), failureEpoch = s.epoch;
+          await releasing;
+          send(s, { type: 'ack', seq: message.seq, epoch: failureEpoch, ok: false, error: error.message });
         } finally { s.queued--; }
       } catch {
         await release(s).catch(() => {});

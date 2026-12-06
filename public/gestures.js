@@ -39,7 +39,7 @@ export class GestureMachine {
     const elapsed = at - motion.at;
     const reversed = dx * motion.x + dy * motion.y < 0;
     motion.at = at; motion.x = dx; motion.y = dy;
-    if (!this.settings.pointerAcceleration || this.mode !== 'move' || this.edgeState === 'active' || elapsed <= 0 || elapsed >= profile.pauseMs || reversed) {
+    if (!this.settings.pointerAcceleration || !['move', 'drag'].includes(this.mode) || this.edgeState === 'active' || elapsed <= 0 || elapsed >= profile.pauseMs || reversed) {
       motion.gain = 1; return 1;
     }
     const speed = Math.hypot(dx, dy) / Math.max(profile.sampleFloorMs, elapsed);
@@ -53,6 +53,14 @@ export class GestureMachine {
     return Math.max(1, Math.min(profile.maxGain, average));
   }
   scrollDirection(axis) { return this.settings[axis === 'x' ? 'reverseScrollX' : 'reverseScrollY'] ? -1 : 1; }
+  scrollCommand(dx, dy) {
+    const speed = this.settings.scrollSpeed;
+    return {
+      op: 'scroll',
+      x: this.mode === 'scrollX' ? -dx * speed * this.scrollDirection('x') : 0,
+      y: this.mode === 'scrollY' ? dy * speed * this.scrollDirection('y') : 0
+    };
+  }
   setBounds(bounds) {
     const next = bounds && ['left', 'top', 'width', 'height'].every(key => Number.isFinite(bounds[key])) && bounds.width > 0 && bounds.height > 0
       ? { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } : null;
@@ -84,7 +92,7 @@ export class GestureMachine {
     this.setEdgeState(state);
   }
   edgeValid(edge) {
-    return this.edge === edge && this.settings.edgeMove === true && ['move', 'scrollX', 'scrollY'].includes(this.mode) && this.points.size === 1 && this.points.has(edge.id);
+    return this.edge === edge && this.settings.edgeMove === true && ['move', 'drag', 'scrollX', 'scrollY'].includes(this.mode) && this.points.size === 1 && this.points.has(edge.id);
   }
   updateEdgeSteering(edge, point, at) {
     const profile = edgeSteeringProfile, now = this.now();
@@ -185,7 +193,7 @@ export class GestureMachine {
     }, 150);
   }
   updateEdge(id, point, dx, dy, at) {
-    if (!this.settings.edgeMove || !['move', 'scrollX', 'scrollY'].includes(this.mode) || !this.bounds) { this.stopEdge(); return; }
+    if (!this.settings.edgeMove || !['move', 'drag', 'scrollX', 'scrollY'].includes(this.mode) || !this.bounds) { this.stopEdge(); return; }
     const tolerance = this.edgeReturnTolerance();
     const position = this.edgePosition(point.x, point.y, this.edge ? tolerance : 0);
     if (position.outside) { this.stopEdge('idle', true); return; }
@@ -274,19 +282,17 @@ export class GestureMachine {
         if (Math.abs(totalY) >= 12 && Math.abs(totalY) >= Math.abs(totalX) * 1.35) {
           this.clearTimer(); this.mode = 'scrollY'; this.last = { x, y };
           this.onScrollStart?.('vertical');
-          movement = { op: 'scroll', x: 0, y: totalY * this.settings.scrollSpeed * this.scrollDirection('y') };
+          movement = this.scrollCommand(totalX, totalY);
         } else if (Math.abs(totalX) >= 12 && Math.abs(totalX) >= Math.abs(totalY) * 1.35) {
           this.clearTimer(); this.mode = 'scrollX'; this.last = { x, y };
           this.onScrollStart?.('horizontal');
-          movement = { op: 'scroll', x: -totalX * this.settings.scrollSpeed * this.scrollDirection('x'), y: 0 };
+          movement = this.scrollCommand(totalX, totalY);
         } else if (Math.abs(totalX) >= 12 || Math.hypot(totalX, totalY) >= 16) {
           this.clearTimer(); this.mode = 'move';
           movement = { op: 'move', x: totalX * this.settings.sensitivity, y: totalY * this.settings.sensitivity };
         }
-      } else if (this.mode === 'scrollY') {
-        movement = { op: 'scroll', x: 0, y: dy * this.settings.scrollSpeed * this.scrollDirection('y') };
-      } else if (this.mode === 'scrollX') {
-        movement = { op: 'scroll', x: -dx * this.settings.scrollSpeed * this.scrollDirection('x'), y: 0 };
+      } else if (this.mode === 'scrollY' || this.mode === 'scrollX') {
+        movement = this.scrollCommand(dx, dy);
       }
       if (this.mode === 'pending' && Math.hypot(x - point.startX, y - point.startY) >= 5) {
         this.clearTimer(); this.mode = 'move';
@@ -326,7 +332,7 @@ export class GestureMachine {
       if (steps) { this.zoomRemainder -= steps * 0.12; this.emit({ op: 'zoom', steps }); }
     }
     if (this.mode === 'scrollY' || this.mode === 'scrollX') {
-      this.emit({ op: 'scroll', x: this.mode === 'scrollX' ? -(center.x - this.last.x) * this.settings.scrollSpeed * this.scrollDirection('x') : 0, y: this.mode === 'scrollY' ? (center.y - this.last.y) * this.settings.scrollSpeed * this.scrollDirection('y') : 0 });
+      this.emit(this.scrollCommand(center.x - this.last.x, center.y - this.last.y));
     }
     if (this.mode !== 'multiPending') this.last = center;
   }

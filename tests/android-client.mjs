@@ -161,6 +161,33 @@ try {
     await new Promise(resolve => setTimeout(resolve, 200)); assert.equal(moves(), stopped);
     await page.click('#settings-open'); await page.uncheck('[name=edgeMove]'); await closeDialog('settings-dialog');
   });
+  await check('安卓桥接拖拽支持边缘转向，后台释放左键且返回后不恢复拖拽', async () => {
+    await page.click('#settings-open'); await page.check('[name=edgeMove]'); await closeDialog('settings-dialog');
+    const cdp = await page.context().newCDPSession(page), rect = await page.locator('#touchpad').boundingBox();
+    const x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2), edge = Math.round(rect.x + rect.width - 10);
+    const touch = (type, points = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, x, y]) => ({ id, x, y, radiusX: 2, radiusY: 2, force: 1 })) });
+    const held = () => [...a.service.sessions].some(session => session.held.has('button:left'));
+    const before = a.bridge.events.length;
+    await touch('touchStart', [[1, x, y]]); await waitFor(held);
+    await touch('touchMove', [[1, edge, y]]); await page.waitForSelector('#touchpad[data-edge-state="active"]');
+    const turned = a.bridge.events.length;
+    for (let step = 1; step <= 6; step++) {
+      await new Promise(resolve => setTimeout(resolve, 16)); await touch('touchMove', [[1, edge, y + step * 5]]);
+    }
+    await waitFor(() => a.bridge.events.slice(turned).some(event => event.op === 'move' && event.x > 0 && event.y > 0));
+    assert.ok(held());
+    assert.deepEqual(a.bridge.events.slice(before).filter(event => event.op === 'button').map(event => event.down), [true]);
+    await deliver({ event: 'background' }); await touch('touchEnd');
+    await waitFor(() => a.service.sessions.size === 0 && b.service.sessions.size === 0);
+    assert.deepEqual(a.bridge.events.slice(before).filter(event => event.op === 'button').map(event => event.down), [true, false]);
+    const stopped = a.bridge.events.length;
+    await deliver({ event: 'foreground' }); await page.waitForSelector('#touchpad.ready');
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(held(), false);
+    assert.ok(a.bridge.events.slice(stopped).every(event => !['move', 'button'].includes(event.op)));
+    await page.click('#settings-open'); await page.uncheck('[name=edgeMove]'); await closeDialog('settings-dialog');
+    await cdp.detach();
+  });
   await check('开启共享保留双方原有内容，电脑复制到手机、手机复制到电脑并阻止回传循环', async () => {
     a.bridge.copyText('电脑原有文本');
     await page.click('#settings-open'); await page.check('#clipboard-enabled'); await closeDialog('settings-dialog');

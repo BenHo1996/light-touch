@@ -499,7 +499,7 @@ test('setBounds会同步取消当前边缘手势', () => {
   assert.equal(fixture.events.length, afterBounds);
 });
 
-test('直接按住边缘和长按拖动到边缘都不会启动自动移动', () => {
+test('原地按住不触发边缘移动，长按拖动到边缘持续移动并保持左键', () => {
   for (const point of [[40, 150], [260, 150], [150, 40], [150, 260]]) {
     const direct = setup();
     direct.gesture.down(1, ...point);
@@ -515,10 +515,20 @@ test('直接按住边缘和长按拖动到边缘都不会启动自动移动', ()
   assert.equal(drag.gesture.mode, 'drag');
   drag.gesture.move(1, 15, 150);
   const afterManualDrag = drag.events.length;
-  drag.clock.tick(500);
-  assert.equal(drag.gesture.edgeState, 'idle');
+  assert.equal(drag.gesture.edgeState, 'waiting');
+  drag.clock.tick(149);
+  assert.equal(drag.gesture.edgeState, 'waiting');
   assert.equal(drag.events.length, afterManualDrag);
+  drag.clock.tick(500);
+  assert.equal(drag.gesture.edgeState, 'active');
+  assert.equal(drag.gesture.mode, 'drag');
+  assert.ok(drag.events.slice(afterManualDrag).some(event => event.op === 'move' && event.x < 0 && event.y === 0));
+  assert.deepEqual(drag.events.filter(event => event.op === 'button').map(event => event.down), [true]);
   drag.gesture.up(1, 15, 150);
+  assert.deepEqual(drag.events.filter(event => event.op === 'button').map(event => event.down), [true, false]);
+  const afterRelease = drag.events.length;
+  drag.clock.tick(300);
+  assert.equal(drag.events.length, afterRelease);
 });
 
 test('四周回到内部区域后可以再次触发边缘移动', () => {

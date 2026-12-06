@@ -232,7 +232,7 @@ test('停止、慢滑和反向立即恢复基础灵敏度，静止坐标不刷�
   assert.equal(events.at(-1).x, events[0].x);
 });
 
-test('使用触摸采样时间计算速度，长按拖动保持固定灵敏度', () => {
+test('使用触摸采样时间计算速度，长按拖动遵循加速开关', () => {
   const sampled = setup({ sensitivity: 1 });
   sampled.g.down(1, 0, 0, 100);
   sampled.g.move(1, 10, 0, 200);
@@ -240,11 +240,20 @@ test('使用触摸采样时间计算速度，长按拖动保持固定灵敏度',
   assert.equal(sampled.events[0].x, 10);
   assert.ok(sampled.events[1].x > 10);
 
-  const dragged = setup({ sensitivity: 1.4 });
-  dragged.g.down(1, 0, 0); dragged.advance(480);
-  dragged.advance(8); dragged.g.move(1, 20, 0);
-  dragged.advance(8); dragged.g.move(1, 40, 0);
-  assert.deepEqual(dragged.events, [{ op: 'button', button: 'left', down: true }, { op: 'move', x: 28, y: 0 }, { op: 'move', x: 28, y: 0 }]);
+  for (const pointerAcceleration of [false, true]) {
+    const dragged = setup({ sensitivity: 1.4, pointerAcceleration });
+    dragged.g.down(1, 0, 0); dragged.advance(480);
+    dragged.advance(8); dragged.g.move(1, 20, 0);
+    dragged.advance(8); dragged.g.move(1, 40, 0);
+    assert.deepEqual(dragged.events[0], { op: 'button', button: 'left', down: true });
+    const moves = dragged.events.filter(event => event.op === 'move');
+    assert.equal(moves[0].x, 28);
+    assert.equal(moves[0].y, 0); assert.equal(moves[1].y, 0);
+    if (pointerAcceleration) assert.ok(moves[1].x > 28 && moves[1].x <= 70);
+    else assert.equal(moves[1].x, 28);
+    dragged.g.up(1, 40, 0);
+    assert.deepEqual(dragged.events.filter(event => event.op === 'button').map(event => event.down), [true, false]);
+  }
 });
 
 test('双指张开放大、捏合缩小，锁定缩放后不产生滚动导航或点击', () => {

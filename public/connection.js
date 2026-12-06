@@ -82,7 +82,7 @@ export class DeviceConnection extends EventTarget {
       } else if (msg.type === 'ack' || msg.type === 'error') {
         const task = this.pending.get(msg.seq);
         if (task) { this.pending.delete(msg.seq); clearTimeout(task.timer); if (msg.ok) task.resolve(msg.result); else task.reject(new Error(msg.error || '输入未完成。')); }
-        if (msg.ok === false || msg.type === 'error') {
+        if ((msg.ok === false || msg.type === 'error') && (!Number.isSafeInteger(msg.epoch) || msg.epoch >= this.epoch)) {
           if (Number.isSafeInteger(msg.epoch) && msg.epoch > this.epoch) this.epoch = msg.epoch;
           this.release(); this.notify(msg.error);
         }

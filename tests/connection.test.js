@@ -138,6 +138,21 @@ test('电脑暂停或操作失败后同步选择序号，后续释放使用较�
   assert.ok(c.epoch > oldEpoch + 3); c.disconnect();
 });
 
+test('取消拖拽后旧输入的失败回应保留当前选择，当前错误仍释放输入', t => {
+  const c = new DeviceConnection(device('drag-cancel'), environment);
+  t.after(() => c.disconnect());
+  c.connect(); c.wanted = true; const ws = ready(c), oldEpoch = c.epoch;
+  c.release(); c.activate();
+  ws.receive({ type: 'selected', epoch: c.epoch, active: true, allowed: true });
+  const epoch = c.epoch, sent = ws.sent.length;
+  ws.receive({ type: 'ack', seq: 1, epoch: oldEpoch, ok: false, error: '操作已取消。' });
+  ws.receive({ type: 'error', epoch: oldEpoch, error: '操作已取消。' });
+  assert.equal(c.active, true); assert.equal(c.epoch, epoch); assert.equal(ws.sent.length, sent);
+  ws.receive({ type: 'ack', seq: 2, epoch, ok: false, error: '输入失败。' });
+  assert.equal(c.active, false); assert.equal(c.epoch, epoch + 1);
+  assert.equal(ws.sent.at(-1).type, 'release');
+});
+
 test('高刷新率设备合并移动频率，点击前仍保持发送顺序', () => {
   let time = 0; const frames = [];
   const c = new DeviceConnection(device('a'), { ...environment, now: () => time, requestAnimationFrame: fn => { frames.push(fn); return 1; } });
