@@ -231,6 +231,43 @@ test('保持斜向的最近边缘方向，自动移动同时包含两个轴', ()
   assert.ok(automatic.y < 0);
 });
 
+test('四条边缘均可沿边双向微调，手指停下后仅保留向外的自动移动', () => {
+  for (const [side, edge, normal, direction] of [
+    ['left', [15, 150], 'x', -1], ['right', [285, 150], 'x', 1],
+    ['top', [150, 15], 'y', -1], ['bottom', [150, 285], 'y', 1]
+  ]) {
+    const { gesture, clock, events } = setup({ sensitivity: 2 });
+    const tangent = normal === 'x' ? 'y' : 'x';
+    const slide = delta => gesture.move(1, edge[0] + (tangent === 'x' ? delta : 0), edge[1] + (tangent === 'y' ? delta : 0));
+    gesture.down(1, 150, 150); slide(0); clock.tick(150);
+    assert.equal(gesture.edgeState, 'active', side);
+    events.length = 0;
+    slide(1); slide(2);
+    assert.deepEqual(events, [], side);
+    slide(3); slide(-7);
+    assert.deepEqual(events, [6, -20].map(delta => ({ op: 'move', [normal]: 0, [tangent]: delta })), side);
+    assert.equal(gesture.edgeState, 'active', side);
+
+    events.length = 0; clock.tick(80);
+    assert.ok(events.length > 0, side);
+    assert.ok(events.every(event => event[normal] * direction > 0 && event[tangent] === 0), side);
+    gesture.up(1, edge[0] - (tangent === 'x' ? 7 : 0), edge[1] - (tangent === 'y' ? 7 : 0));
+    const before = events.length; clock.tick(100);
+    assert.equal(events.length, before, side);
+  }
+});
+
+test('斜向自动移动在沿边微调后保留向外分量，沿边分量交给手指', () => {
+  const { gesture, clock, events } = setup({ sensitivity: 2 });
+  gesture.down(1, 150, 150); gesture.move(1, 285, 240); clock.tick(166);
+  assert.ok(events.at(-1).x > 0 && events.at(-1).y > 0);
+  gesture.move(1, 285, 228);
+  assert.deepEqual(events.at(-1), { op: 'move', x: 0, y: -24 });
+  events.length = 0; clock.tick(80);
+  assert.ok(events.length > 0);
+  assert.ok(events.every(event => event.x > 0 && event.y === 0));
+});
+
 test('从四个边缘内部向外滑动八像素可以触发', () => {
   const cases = [
     { name: 'left', start: [20, 150], edge: [12, 150] },

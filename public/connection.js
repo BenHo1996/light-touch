@@ -30,7 +30,7 @@ export class DeviceConnection extends EventTarget {
     this.cancelFrame = environment.cancelAnimationFrame || (id => globalThis.cancelAnimationFrame ? globalThis.cancelAnimationFrame(id) : clearTimeout(id));
     this.clock = environment.now || (() => performance.now()); this.lastMotionAt = -Infinity;
     this.status = 'offline'; this.allowed = false; this.active = false; this.wanted = false; this.epoch = 0; this.seq = 0;
-    this.pending = new Map(); this.motion = null; this.frame = null; this.retryCount = 0; this.manual = false;
+    this.pending = new Map(); this.motion = null; this.motionRemainder = null; this.frame = null; this.retryCount = 0; this.manual = false;
     this.clipboardPending = new Map(); this.clipboardSeq = 0; this.clipboardSupported = false;
     this.serverVersion = null; this.mediaSupported = false; this.videoFullscreenSupported = false; this.desktopControls = false; this.videoGeneration = 0; this.audioState = null;
   }
@@ -114,7 +114,7 @@ export class DeviceConnection extends EventTarget {
   cancelVideo() {
     if (this.desktopControls && this.active && this.ws?.readyState === 1) this.ws.send(JSON.stringify({ type: 'videoCancel', epoch: this.epoch, generation: ++this.videoGeneration }));
   }
-  clearMotion() { if (this.frame !== null) this.cancelFrame(this.frame); this.frame = null; this.motion = null; }
+  clearMotion() { if (this.frame !== null) this.cancelFrame(this.frame); this.frame = null; this.motion = null; this.motionRemainder = null; }
   clearInput(message) {
     this.clearMotion();
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error(message)); }
@@ -148,10 +148,17 @@ export class DeviceConnection extends EventTarget {
   flush() {
     if (this.frame !== null) this.cancelFrame(this.frame); this.frame = null;
     const motion = this.motion; this.motion = null;
-    if (!motion || Date.now() - motion.at > 180) return;
+    if (!motion) return;
+    const now = Date.now();
+    if (now - motion.at > 180 || !this.active || !this.allowed || this.status !== 'online' || this.ws?.readyState !== 1) { this.motionRemainder = null; return; }
+    const remainder = this.motionRemainder;
+    const retain = remainder?.op === motion.op && now - remainder.at <= 180;
+    const exactX = motion.x + (retain ? remainder.x : 0), exactY = motion.y + (retain ? remainder.y : 0);
     const maximum = motion.op === 'move' ? 2000 : 2400;
-    const x = Math.max(-maximum, Math.min(maximum, Math.round(motion.x)));
-    const y = Math.max(-maximum, Math.min(maximum, Math.round(motion.y)));
+    const integer = (value, delta) => delta ? Math.max(-maximum, Math.min(maximum, Math.round(value))) : 0;
+    const x = integer(exactX, motion.x), y = integer(exactY, motion.y);
+    const fraction = (value, sent) => Math.abs(value) > maximum ? 0 : value - sent;
+    this.motionRemainder = { op: motion.op, x: fraction(exactX, x), y: fraction(exactY, y), at: now };
     if (x || y) { this.lastMotionAt = this.clock(); this.packet({ op: motion.op, x, y }, false); }
   }
   drainFrame() {

@@ -59,8 +59,8 @@ gestures.onEdgeState = state => {
   const feedback = $('edge-feedback');
   feedback.hidden = state === 'idle';
   const scrolling = gestures.mode === 'scrollX' || gestures.mode === 'scrollY';
-  feedback.textContent = state === 'active' ? scrolling ? '边缘持续滚动 · 抬手或向内回移停止' : '边缘持续移动 · 抬手或向内回移停止' : state === 'waiting' ? scrolling ? '保持触摸以持续滚动' : '保持触摸以持续移动' : state === 'limited' ? '已停止 · 退回内侧后可继续' : '';
-  if (previous === 'active' || previous === 'waiting') hub.current?.clearMotion();
+  feedback.textContent = state === 'active' ? scrolling ? '边缘持续滚动 · 抬手或向内回移停止' : '沿边滑动可微调 · 抬手或向内回移停止' : state === 'waiting' ? scrolling ? '保持触摸以持续滚动' : '保持触摸以持续移动' : state === 'limited' ? '已停止 · 退回内侧后可继续' : '';
+  if (previous === 'active') hub.current?.clearMotion();
 };
 gestures.onScrollStart = () => {
   if (isAndroidApp) nativeCall('scrollHaptic').catch(() => {});
@@ -172,13 +172,13 @@ for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'])
     if (type === 'pointercancel') { resetInput(); return; }
     if (type === 'pointerdown') {
       if (!hub.current?.active) { toast('请先连接电脑，并在电脑管理界面允许远程输入。'); return; }
-      if (!gestures.points.size) gestures.setBounds(pad.getBoundingClientRect());
-      pad.setPointerCapture(event.pointerId); gestures.down(event.pointerId, event.clientX, event.clientY); pad.classList.add('touched');
-    } else if (type === 'pointermove') gestures.move(event.pointerId, event.clientX, event.clientY);
+      if (!gestures.points.size) { hub.current?.clearMotion(); gestures.setBounds(pad.getBoundingClientRect()); }
+      pad.setPointerCapture(event.pointerId); gestures.down(event.pointerId, event.clientX, event.clientY, event.timeStamp); pad.classList.add('touched');
+    } else if (type === 'pointermove') gestures.move(event.pointerId, event.clientX, event.clientY, event.timeStamp);
     else {
-      gestures.up(event.pointerId, event.clientX, event.clientY);
+      gestures.up(event.pointerId, event.clientX, event.clientY, event.timeStamp);
       if (pad.hasPointerCapture(event.pointerId)) pad.releasePointerCapture(event.pointerId);
-      if (!gestures.points.size) pad.classList.remove('touched');
+      if (!gestures.points.size) { hub.current?.flush(); hub.current?.clearMotion(); pad.classList.remove('touched'); }
     }
   }, { passive: false });
 }

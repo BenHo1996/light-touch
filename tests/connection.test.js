@@ -148,3 +148,67 @@ test('高刷新率设备合并移动频率，点击前仍保持发送顺序', ()
   c.command({ op: 'move', x: 4, y: 0 }); c.command({ op: 'click', button: 'left' });
   assert.deepEqual(ws.sent.filter(m => m.type === 'input').map(m => m.command), [{ op: 'move', x: 1, y: 0 }, { op: 'move', x: 5, y: 0 }, { op: 'move', x: 4, y: 0 }, { op: 'click', button: 'left' }]); c.disconnect();
 });
+
+test('合并移动保留小数位，切换操作类型和过期残留时分别清理', t => {
+  const c = new DeviceConnection(device('fractional'), environment); c.connect(); c.wanted = true; const ws = ready(c);
+  t.after(() => c.disconnect());
+  c.command({ op: 'move', x: 0.4, y: -0.4 }); c.flush();
+  assert.equal(ws.sent.filter(message => message.type === 'input').length, 0);
+  assert.deepEqual(c.motionRemainder, { op: 'move', x: 0.4, y: -0.4, at: c.motionRemainder.at });
+
+  c.command({ op: 'move', x: 0.4, y: -0.4 }); c.flush();
+  assert.deepEqual(ws.sent.filter(message => message.type === 'input').map(message => message.command), [{ op: 'move', x: 1, y: -1 }]);
+  assert.ok(Math.abs(c.motionRemainder.x + 0.2) < 1e-9);
+  assert.ok(Math.abs(c.motionRemainder.y - 0.2) < 1e-9);
+
+  c.command({ op: 'scroll', x: 0.4, y: 0 }); c.flush();
+  assert.deepEqual(ws.sent.filter(message => message.type === 'input').map(message => message.command), [{ op: 'move', x: 1, y: -1 }]);
+  c.command({ op: 'scroll', x: 0.2, y: 0 }); c.flush();
+  assert.deepEqual(ws.sent.filter(message => message.type === 'input').map(message => message.command), [{ op: 'move', x: 1, y: -1 }, { op: 'scroll', x: 1, y: 0 }]);
+
+  c.motionRemainder = { op: 'scroll', x: 0.4, y: 0, at: Date.now() - 181 };
+  c.command({ op: 'scroll', x: 0.4, y: 0 }); c.flush();
+  assert.equal(ws.sent.filter(message => message.type === 'input').length, 2);
+});
+
+test('细微移动与滚动跨帧累计，在两轴均保持累计位移', t => {
+  for (const [op, step, frames, total] of [['move', 0.28, 100, 28], ['move', 1.4, 10, 14], ['scroll', 0.28, 100, 28]]) {
+    const c = new DeviceConnection(device(op), environment); c.connect(); c.wanted = true; const ws = ready(c);
+    t.after(() => c.disconnect());
+    for (let index = 0; index < frames; index++) { c.command({ op, x: step, y: -step }); c.flush(); }
+    const moves = ws.sent.filter(message => message.type === 'input').map(message => message.command);
+    assert.ok(moves.every(command => command.op === op && Number.isInteger(command.x) && Number.isInteger(command.y)));
+    assert.equal(moves.reduce((sum, command) => sum + command.x, 0), total);
+    assert.equal(moves.reduce((sum, command) => sum + command.y, 0), -total);
+  }
+});
+
+test('取整余量不会自行产生位移，清理和切换电脑后不保留余量', t => {
+  const hub = new ConnectionHub([device('a'), device('b')], environment);
+  t.after(() => hub.close());
+  hub.select('a'); const a = hub.current, wa = ready(a), b = hub.connections.get('b'), wb = ready(b);
+  a.command({ op: 'move', x: 0.5, y: 0 }); a.flush();
+  a.command({ op: 'move', x: 0, y: 1 }); a.flush();
+  assert.deepEqual(wa.sent.filter(message => message.type === 'input').map(message => message.command), [{ op: 'move', x: 1, y: 0 }, { op: 'move', x: 0, y: 1 }]);
+  a.clearMotion();
+  a.command({ op: 'move', x: 0.4, y: 0 }); a.flush();
+  assert.equal(wa.sent.filter(message => message.type === 'input').length, 2);
+  hub.select('b'); wb.receive({ type: 'selected', epoch: b.epoch, active: true, allowed: true });
+  b.command({ op: 'move', x: 0.4, y: 0 }); b.flush();
+  assert.ok(wb.sent.every(message => message.type !== 'input'));
+  hub.select('a'); wa.receive({ type: 'selected', epoch: a.epoch, active: true, allowed: true });
+  a.command({ op: 'move', x: 0.4, y: 0 }); a.flush();
+  assert.equal(wa.sent.filter(message => message.type === 'input').length, 2);
+});
+
+test('超过单次上限的位移截断，后续帧不补发', t => {
+  const c = new DeviceConnection(device('limit'), environment); c.connect(); c.wanted = true; const ws = ready(c);
+  t.after(() => c.disconnect());
+  for (const [op, limit] of [['move', 2000], ['scroll', 2400]]) {
+    c.command({ op, x: limit + 40.4, y: -limit - 40.4 }); c.flush();
+    c.command({ op, x: 0.4, y: -0.4 }); c.flush();
+  }
+  assert.deepEqual(ws.sent.filter(message => message.type === 'input').map(message => message.command), [
+    { op: 'move', x: 2000, y: -2000 }, { op: 'scroll', x: 2400, y: -2400 }
+  ]);
+});

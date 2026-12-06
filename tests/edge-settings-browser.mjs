@@ -51,6 +51,14 @@ try {
     assert.match(await page.textContent('#edge-range-help'), /5%[–-]30%/);
   });
 
+  await check('鼠标移动加速默认开启，关闭后刷新仍保留设置', async () => {
+    assert.equal(await page.isChecked('[name=pointerAcceleration]'), true);
+    await page.uncheck('[name=pointerAcceleration]');
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('lan-touchpad.settings.v1')).pointerAcceleration === false);
+    await closeSettings(page); await page.reload(); await page.click('#settings-open');
+    assert.equal(await page.isChecked('[name=pointerAcceleration]'), false);
+  });
+
   await check('边缘范围六档即时显示百分比并保存', async () => {
     assert.deepEqual(await page.locator('[name=edgeRangePercent]').evaluate(input => [input.min, input.max, input.step]), ['5', '30', '5']);
     for (const value of [5, 10, 15, 20, 25, 30]) {
@@ -96,7 +104,7 @@ try {
     }
   });
 
-  await check('Android 存储协议保存范围并在重新打开后恢复', async () => {
+  await check('Android 存储协议保存边缘范围和鼠标移动加速设置', async () => {
     let state = { 'lan-touchpad.settings.v1': { sensitivity: 1.8, edgeMove: true } };
     const phone = await context.newPage(); phone.on('pageerror', error => errors.push(error.message));
     await phone.exposeBinding('edgeTestNative', async (_source, raw) => {
@@ -112,6 +120,8 @@ try {
     await phone.addInitScript(() => { globalThis.RemotePad = { postMessage(raw) { void globalThis.edgeTestNative(raw); } }; });
     await phone.goto(computer.base); await phone.click('#settings-open');
     assert.equal(await phone.inputValue('[name=edgeRangePercent]'), '10');
+    assert.equal(await phone.isChecked('[name=pointerAcceleration]'), true);
+    await phone.uncheck('[name=pointerAcceleration]');
     await phone.locator('[name=edgeRangePercent]').evaluate(input => { input.value = '25'; input.dispatchEvent(new Event('input', { bubbles: true })); });
     await phone.waitForFunction(() => document.querySelector('#edgeRangePercent-value').value === '25%');
     for (let index = 0; index < 40 && state['lan-touchpad.settings.v1'].edgeRangePercent !== 25; index++) await new Promise(resolve => setTimeout(resolve, 25));
@@ -119,6 +129,7 @@ try {
     await phone.reload(); await phone.click('#settings-open');
     assert.equal(await phone.inputValue('[name=edgeRangePercent]'), '25');
     assert.equal(await phone.isChecked('[name=edgeMove]'), true);
+    assert.equal(await phone.isChecked('[name=pointerAcceleration]'), false);
     await phone.close();
   });
 

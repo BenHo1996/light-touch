@@ -176,6 +176,77 @@ test('点击与长按开关、三指中断以及双指转换不产生额外点�
   g.down(1, 0, 0); g.move(1, 10, 0); events.length = 0; g.down(2, 30, 0); g.down(3, 40, 0); g.up(3, 40, 0); g.up(2, 30, 0); g.up(1, 10, 0); assert.equal(events.length, 0); assert.equal(g.mode, 'idle');
 });
 
+test('鼠标移动加速默认开启，只接受布尔设置', () => {
+  for (const value of [undefined, null, {}, { pointerAcceleration: 'false' }, { pointerAcceleration: true }]) {
+    assert.equal(normalizeGestureSettings(value).pointerAcceleration, true);
+  }
+  assert.equal(normalizeGestureSettings({ pointerAcceleration: false }).pointerAcceleration, false);
+});
+
+test('同样距离快滑比慢滑移动更远，加速有上限并保留斜向角度', () => {
+  function swipe(interval, pointerAcceleration) {
+    const { g, events, advance } = setup({ sensitivity: 1.4, pointerAcceleration });
+    g.down(1, 0, 0);
+    for (let index = 1; index <= 12; index++) {
+      advance(interval); g.move(1, index * 10, index * 5);
+    }
+    return events;
+  }
+  const slow = swipe(100, true), fast = swipe(8, true), fixed = swipe(8, false);
+  assert.deepEqual(slow, fixed);
+  assert.ok(slow.every(({ op, x, y }) => op === 'move' && x === 14 && y === 7));
+  assert.ok(fast[0].x > 14 && fast[0].x < fast.at(-1).x);
+  assert.ok(fast.every(({ op, x, y }) => op === 'move' && x > 14 && x <= 35 && y === x / 2));
+  assert.ok(fast.at(-1).x > 32);
+});
+
+test('恒速滑动在两种采样间隔下产生相同总位移', () => {
+  function displacement(interval) {
+    const { g, events, advance } = setup({ sensitivity: 1 });
+    g.down(1, 0, 0);
+    for (let x = interval; x <= 160; x += interval) { advance(interval); g.move(1, x, 0); }
+    return events.reduce((sum, event) => sum + event.x, 0);
+  }
+  assert.ok(Math.abs(displacement(8) - displacement(16)) < 1e-9);
+});
+
+test('停止、慢滑和反向立即恢复基础灵敏度，静止坐标不刷新滑动时间', () => {
+  const { g, events, advance } = setup({ sensitivity: 1 });
+  g.down(1, 0, 0);
+  advance(16); g.move(1, 20, 0);
+  advance(16); g.move(1, 40, 0);
+  assert.ok(events.at(-1).x > 20);
+  advance(16); g.move(1, 41, 0);
+  assert.equal(events.at(-1).x, 1);
+  advance(16); g.move(1, 61, 0);
+  advance(80); g.move(1, 61, 0);
+  advance(40); g.move(1, 81, 0);
+  assert.equal(events.at(-1).x, 20);
+  advance(16); g.move(1, 101, 0);
+  assert.ok(events.at(-1).x > 20);
+  advance(16); g.move(1, 81, 0);
+  assert.equal(events.at(-1).x, -20);
+  advance(16); g.move(1, 61, 0);
+  assert.ok(events.at(-1).x < -20);
+  g.cancel(); g.down(2, 0, 0); advance(16); g.move(2, 20, 0);
+  assert.equal(events.at(-1).x, events[0].x);
+});
+
+test('使用触摸采样时间计算速度，长按拖动保持固定灵敏度', () => {
+  const sampled = setup({ sensitivity: 1 });
+  sampled.g.down(1, 0, 0, 100);
+  sampled.g.move(1, 10, 0, 200);
+  sampled.g.move(1, 20, 0, 216);
+  assert.equal(sampled.events[0].x, 10);
+  assert.ok(sampled.events[1].x > 10);
+
+  const dragged = setup({ sensitivity: 1.4 });
+  dragged.g.down(1, 0, 0); dragged.advance(480);
+  dragged.advance(8); dragged.g.move(1, 20, 0);
+  dragged.advance(8); dragged.g.move(1, 40, 0);
+  assert.deepEqual(dragged.events, [{ op: 'button', button: 'left', down: true }, { op: 'move', x: 28, y: 0 }, { op: 'move', x: 28, y: 0 }]);
+});
+
 test('双指张开放大、捏合缩小，锁定缩放后不产生滚动导航或点击', () => {
   for (const out of [true, false]) {
     const { g, events } = setup(); g.down(1, out ? 80 : 20, 100); g.down(2, out ? 120 : 180, 100);

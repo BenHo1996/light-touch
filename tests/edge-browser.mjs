@@ -101,6 +101,28 @@ try {
     await page.click('#menu'); assert.ok((await page.textContent('#transport-warning')).includes('HTTP 未加密')); await closeDialog('devices-dialog');
     await page.click('#keyboard-open'); assert.ok(await page.locator('#keyboard-release').isVisible()); await closeDialog('keyboard-dialog');
   });
+  await check('相同距离快滑比慢滑移动更远，关闭加速后使用固定倍率', async () => {
+    const rect = await page.locator('#touchpad').boundingBox();
+    const x = Math.round(rect.x + rect.width / 2) - 40, y = Math.round(rect.y + rect.height / 2);
+    async function swipe(interval) {
+      const before = moves(a).length;
+      await touch('touchStart', [[1, x, y]]);
+      for (let step = 1; step <= 8; step++) {
+        await pause(interval); await touch('touchMove', [[1, x + step * 10, y]]);
+      }
+      await touch('touchEnd'); await stopped(a);
+      const commands = moves(a).slice(before);
+      assert.ok(commands.length > 0 && commands.every(command => command.y === 0));
+      return commands.reduce((sum, command) => sum + command.x, 0);
+    }
+    await page.click('#settings-open'); assert.equal(await page.isChecked('[name=pointerAcceleration]'), true); await closeDialog('settings-dialog');
+    const slow = await swipe(100), fast = await swipe(8);
+    assert.equal(slow, 112);
+    assert.ok(fast > slow && fast <= slow * 2.5, JSON.stringify({ slow, fast }));
+    await page.click('#settings-open'); await page.uncheck('[name=pointerAcceleration]'); await closeDialog('settings-dialog');
+    assert.equal(await swipe(8), slow);
+    await page.click('#settings-open'); await page.check('[name=pointerAcceleration]'); await closeDialog('settings-dialog');
+  });
   await check('边缘功能默认关闭，开启后保存，静止手指产生持续移动且抬手停止', async () => {
     await page.click('#settings-open'); assert.equal(await page.isChecked('[name=edgeMove]'), false); await closeDialog('settings-dialog');
     const rect = await page.locator('#touchpad').boundingBox(), x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2), edge = Math.round(rect.x + rect.width - 10);
@@ -131,15 +153,27 @@ try {
     await touch('touchMove', [[1, p.edge - p.tolerance - 2, p.y]]); await page.waitForSelector('#touchpad[data-edge-state="idle"]');
     await touch('touchEnd'); await stopped(a);
   });
-  await check('四周沿边滑动、继续向外和小幅回摆保持持续移动', async () => {
+  await check('四周边缘可双向微调，停下后仍持续向外移动，小幅回摆保持当前边缘', async () => {
     for (const side of ['left', 'right', 'top', 'bottom']) {
       const points = await beginSide(side);
+      const vertical = side === 'top' || side === 'bottom';
+      const tangent = vertical ? 'x' : 'y', normal = vertical ? 'y' : 'x';
+      const index = vertical ? 0 : 1, direction = side === 'left' || side === 'top' ? -1 : 1;
+      await touch('touchMove', [[1, ...points.outward]]);
       const before = moves(a).length;
-      for (const point of [points.outward, points.along, points.bounce]) {
-        await touch('touchMove', [[1, ...point]]);
-        assert.equal(await page.locator('#touchpad').getAttribute('data-edge-state'), 'active', side);
-      }
-      await waitFor(() => moves(a).length > before + 2);
+      await touch('touchMove', [[1, ...points.along]]);
+      await waitFor(() => moves(a).slice(before).some(command => command[tangent] > 0));
+      const reverse = [...points.along]; reverse[index] -= 18;
+      const beforeReverse = moves(a).length;
+      await touch('touchMove', [[1, ...reverse]]);
+      await waitFor(() => moves(a).slice(beforeReverse).some(command => command[tangent] < 0));
+
+      const bounce = [...points.bounce]; bounce[index] = reverse[index];
+      await touch('touchMove', [[1, ...bounce]]);
+      assert.equal(await page.locator('#touchpad').getAttribute('data-edge-state'), 'active', side);
+      const beforeHold = moves(a).length;
+      await waitFor(() => moves(a).length > beforeHold + 3);
+      assert.ok(moves(a).slice(beforeHold).every(command => command[normal] * direction > 0 && command[tangent] === 0), side);
       await touch('touchMove', [[1, ...points.stop]]); await page.waitForSelector('#touchpad[data-edge-state="idle"]');
       await touch('touchEnd'); await stopped(a);
     }

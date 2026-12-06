@@ -1,8 +1,12 @@
-export const defaultSettings = Object.freeze({ sensitivity: 1.4, scrollSpeed: 1.5, zoomSpeed: 1, reverseScrollX: false, reverseScrollY: false, tap: true, drag: true, edgeMove: false, edgeRangePercent: 10, verticalScroll: 'doubleTap', horizontal: 'navigate', reverseNavigation: false });
+export const defaultSettings = Object.freeze({ sensitivity: 1.4, pointerAcceleration: true, scrollSpeed: 1.5, zoomSpeed: 1, reverseScrollX: false, reverseScrollY: false, tap: true, drag: true, edgeMove: false, edgeRangePercent: 10, verticalScroll: 'doubleTap', horizontal: 'navigate', reverseNavigation: false });
+
+const pointerAccelerationProfile = { slowSpeed: 0.12, fullSpeed: 1.2, maxGain: 2.5, pauseMs: 120, sampleFloorMs: 8, riseMs: 40, fallMs: 24 };
+const edgeSteeringThreshold = 3;
 
 export function normalizeGestureSettings(value = {}) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const settings = { ...defaultSettings, ...source };
+  settings.pointerAcceleration = typeof source.pointerAcceleration === 'boolean' ? source.pointerAcceleration : defaultSettings.pointerAcceleration;
   for (const key of ['reverseScrollX', 'reverseScrollY']) {
     settings[key] = typeof source[key] === 'boolean' ? source[key] : source.natural === false;
   }
@@ -24,8 +28,30 @@ export class GestureMachine {
     this.points = new Map();
     this.mode = 'idle'; this.timer = null;
     this.bounds = null; this.edge = null; this.edgeTimer = null; this.edgeState = 'idle'; this.edgeLatched = false; this.history = [];
+    this.resetPointerMotion();
   }
   clearTimer() { if (this.timer !== null) this.unschedule(this.timer); this.timer = null; }
+  resetPointerMotion(at = this.now()) { this.pointerMotion = { at, x: 0, y: 0, gain: 1 }; }
+  pointerMultiplier(dx, dy, at) {
+    if (!dx && !dy) return 1;
+    const motion = this.pointerMotion;
+    const profile = pointerAccelerationProfile;
+    const elapsed = at - motion.at;
+    const reversed = dx * motion.x + dy * motion.y < 0;
+    motion.at = at; motion.x = dx; motion.y = dy;
+    if (!this.settings.pointerAcceleration || this.mode !== 'move' || this.edgeState === 'active' || elapsed <= 0 || elapsed >= profile.pauseMs || reversed) {
+      motion.gain = 1; return 1;
+    }
+    const speed = Math.hypot(dx, dy) / Math.max(profile.sampleFloorMs, elapsed);
+    if (speed <= profile.slowSpeed) { motion.gain = 1; return 1; }
+    const target = 1 + (profile.maxGain - 1) * Math.min(1, (speed - profile.slowSpeed) / (profile.fullSpeed - profile.slowSpeed));
+    const duration = target > motion.gain ? profile.riseMs : profile.fallMs;
+    const response = -Math.expm1(-elapsed / duration);
+    // Applying the average gain over the sample keeps steady swipes consistent across sample rates.
+    const average = target + (motion.gain - target) * duration * response / elapsed;
+    motion.gain += (target - motion.gain) * response;
+    return Math.max(1, Math.min(profile.maxGain, average));
+  }
   scrollDirection(axis) { return this.settings[axis === 'x' ? 'reverseScrollX' : 'reverseScrollY'] ? -1 : 1; }
   setBounds(bounds) {
     const next = bounds && ['left', 'top', 'width', 'height'].every(key => Number.isFinite(bounds[key])) && bounds.width > 0 && bounds.height > 0
@@ -48,6 +74,7 @@ export class GestureMachine {
   }
   setEdgeState(state) {
     if (state === this.edgeState) return;
+    if (state === 'active' || this.edgeState === 'active') this.resetPointerMotion();
     this.edgeState = state; this.onEdgeState?.(state);
   }
   stopEdge(state = 'idle', latch = false) {
@@ -87,7 +114,12 @@ export class GestureMachine {
       this.edgeTimer = null;
       if (!this.edgeValid(edge)) { this.stopEdge(); return; }
       if (this.now() - edge.requested > 400) { this.stopEdge('limited', true); return; }
-      edge.started = this.now(); edge.lastTick = edge.started; this.setEdgeState('active');
+      edge.started = this.now(); edge.lastTick = edge.started;
+      if (edge.operation === 'move') {
+        edge.steerAxis = edge.side === 'left' || edge.side === 'right' ? 'y' : 'x';
+        edge.steerPosition = this.points.get(edge.id)[edge.steerAxis]; edge.steering = false;
+      }
+      this.setEdgeState('active');
       if (this.edgeValid(edge)) this.edgeTimer = this.schedule(() => this.edgeTick(edge), 16);
     }, 150);
   }
@@ -104,6 +136,16 @@ export class GestureMachine {
         this.stopEdge('idle', true); this.history = [];
         const triggerPosition = this.edgePosition(point.x, point.y);
         this.edgeLatched = triggerPosition.left || triggerPosition.right || triggerPosition.top || triggerPosition.bottom;
+      } else if (this.edgeState === 'active' && edge.operation === 'move') {
+        const delta = point[edge.steerAxis] - edge.steerPosition;
+        if (edge.steering || Math.abs(delta) >= edgeSteeringThreshold) {
+          if (!edge.steering) {
+            edge.steering = true; edge[edge.steerAxis] = 0;
+            edge[edge.steerAxis === 'x' ? 'remainderX' : 'remainderY'] = 0;
+          }
+          edge.steerPosition = point[edge.steerAxis];
+          if (delta) return { op: 'move', x: edge.steerAxis === 'x' ? delta * this.settings.sensitivity : 0, y: edge.steerAxis === 'y' ? delta * this.settings.sensitivity : 0 };
+        }
       }
       return;
     }
@@ -125,9 +167,10 @@ export class GestureMachine {
     const side = candidates[0][0];
     this.waitForEdge({ id, x: axis === 'y' ? 0 : x, y: axis === 'x' ? 0 : y, axis, side, peak: this.edgeProjection(side, point), operation: axis ? 'scroll' : 'move', remainderX: 0, remainderY: 0 });
   }
-  down(id, x, y) {
+  down(id, x, y, at = this.now()) {
     if (this.points.has(id)) return;
     this.stopEdge();
+    this.resetPointerMotion(at);
     this.points.set(id, { x, y, startX: x, startY: y });
     if (this.points.size === 1 && this.mode === 'idle') {
       this.history = []; this.edgeLatched = false;
@@ -160,7 +203,7 @@ export class GestureMachine {
     return { x: values.reduce((sum, p) => sum + p.x, 0) / values.length, y: values.reduce((sum, p) => sum + p.y, 0) / values.length };
   }
   distance() { const [a, b] = this.points.values(); return Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)); }
-  move(id, x, y) {
+  move(id, x, y, at = this.now()) {
     const point = this.points.get(id);
     if (!point) return;
     const dx = x - point.x, dy = y - point.y;
@@ -198,8 +241,10 @@ export class GestureMachine {
       } else if (!movement && (this.mode === 'move' || this.mode === 'drag')) {
         movement = { op: 'move', x: dx * this.settings.sensitivity, y: dy * this.settings.sensitivity };
       }
-      this.updateEdge(id, point, dx, dy);
-      if (this.edgeState === 'active') movement = null;
+      const edgeMovement = this.updateEdge(id, point, dx, dy);
+      const multiplier = this.pointerMultiplier(dx, dy, at);
+      if (this.edgeState === 'active') movement = edgeMovement;
+      else if (movement?.op === 'move') { movement.x *= multiplier; movement.y *= multiplier; }
       if (movement) this.emit(movement);
       return;
     }
@@ -232,9 +277,9 @@ export class GestureMachine {
     }
     if (this.mode !== 'multiPending') this.last = center;
   }
-  up(id, x, y) {
+  up(id, x, y, at = this.now()) {
     if (!this.points.has(id)) return;
-    this.move(id, x, y);
+    this.move(id, x, y, at);
     this.stopEdge();
     this.clearTimer();
     if (this.points.size === 2) {
@@ -256,11 +301,11 @@ export class GestureMachine {
       }
     }
     this.points.delete(id);
-    if (!this.points.size) this.mode = 'idle';
+    if (!this.points.size) { this.mode = 'idle'; this.resetPointerMotion(); }
   }
   cancel() {
     this.clearTimer();
-    this.stopEdge(); this.history = []; this.edgeLatched = false;
+    this.stopEdge(); this.resetPointerMotion(); this.history = []; this.edgeLatched = false;
     if (this.mode === 'drag') this.emit({ op: 'button', button: 'left', down: false });
     this.points.clear(); this.mode = 'idle'; this.previousTap = null;
   }
