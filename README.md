@@ -31,17 +31,25 @@
 
 ## 快速开始
 
-1. 在 Windows 电脑上安装 Node.js 22 或以上版本，在项目根目录打开 PowerShell 7，执行以下命令。服务启动后会打开电脑管理页面。
-
-   ```powershell
-   npm install --ignore-scripts --no-audit --no-fund --package-lock=false
-   npm start -- --open
-   ```
-
+1. 下载 [Windows 程序包](https://github.com/BenHo1996/light-touch/releases/download/v1.5.4/LightTouch-Windows-x64-v1.5.4.zip)，完整解压后双击 `轻触启动器.exe`，打开电脑管理页面。程序包自带运行环境。
 2. 手机与电脑连接同一个可信局域网。手机浏览器打开管理页显示的客户端接入地址；使用 Android 应用时，选择菜单中的添加设备并扫描电脑二维码。
 3. 在电脑端确认配对请求，再点击允许远程输入。手机显示正在控制后即可操作。
 
-Android APK 需[从源码构建](docs/使用指南.md#测试与制作程序包)。Windows 离线程序包可用 `npm run package:windows` 制作，包含运行时和 APK，解压后双击 `轻触启动器.exe` 即可使用。
+Android 手机可直接下载 [v1.5.4 APK](https://github.com/BenHo1996/light-touch/releases/download/v1.5.4/lan-touchpad-android-v1.5.4.apk)，也可通过电脑管理页面下载。查看[全部版本](https://github.com/BenHo1996/light-touch/releases)。
+
+<details>
+<summary>从源码运行</summary>
+
+安装 Node.js 22 或以上版本，在项目根目录打开 PowerShell 7：
+
+```powershell
+npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+npm start -- --open
+```
+
+构建 Android APK 和 Windows 程序包的方法见[使用指南](docs/使用指南.md#测试与制作程序包)。
+
+</details>
 
 ## 常用手势
 
