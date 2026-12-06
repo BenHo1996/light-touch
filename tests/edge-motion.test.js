@@ -231,7 +231,7 @@ test('保持斜向的最近边缘方向，自动移动同时包含两个轴', ()
   assert.ok(automatic.y < 0);
 });
 
-test('四条边缘均可沿边双向微调，手指停下后仅保留向外的自动移动', () => {
+test('四条边缘均可沿边双向转向，停止滑动后恢复向外直行', () => {
   for (const [side, edge, normal, direction] of [
     ['left', [15, 150], 'x', -1], ['right', [285, 150], 'x', 1],
     ['top', [150, 15], 'y', -1], ['bottom', [150, 285], 'y', 1]
@@ -242,30 +242,42 @@ test('四条边缘均可沿边双向微调，手指停下后仅保留向外的�
     gesture.down(1, 150, 150); slide(0); clock.tick(150);
     assert.equal(gesture.edgeState, 'active', side);
     events.length = 0;
-    slide(1); slide(2);
+    clock.tick(8); events.length = 0; slide(1); slide(2);
     assert.deepEqual(events, [], side);
-    slide(3); slide(-7);
-    assert.deepEqual(events, [6, -20].map(delta => ({ op: 'move', [normal]: 0, [tangent]: delta })), side);
+    for (let position = 5; position <= 29; position += 3) { clock.tick(16); slide(position); }
+    assert.ok(events.some(event => event[normal] * direction > 0 && event[tangent] > 0), side);
+    events.length = 0;
+    for (let position = 26; position >= -10; position -= 3) { clock.tick(16); slide(position); }
+    assert.ok(events.some(event => event[normal] * direction > 0 && event[tangent] < 0), side);
     assert.equal(gesture.edgeState, 'active', side);
 
-    events.length = 0; clock.tick(80);
+    clock.tick(112); events.length = 0; clock.tick(80);
     assert.ok(events.length > 0, side);
     assert.ok(events.every(event => event[normal] * direction > 0 && event[tangent] === 0), side);
-    gesture.up(1, edge[0] - (tangent === 'x' ? 7 : 0), edge[1] - (tangent === 'y' ? 7 : 0));
+    gesture.up(1, edge[0] - (tangent === 'x' ? 10 : 0), edge[1] - (tangent === 'y' ? 10 : 0));
     const before = events.length; clock.tick(100);
     assert.equal(events.length, before, side);
   }
 });
 
-test('斜向自动移动在沿边微调后保留向外分量，沿边分量交给手指', () => {
+test('斜向自动移动可通过沿边反向滑动转向，并在停止滑动后恢复直行', () => {
   const { gesture, clock, events } = setup({ sensitivity: 2 });
   gesture.down(1, 150, 150); gesture.move(1, 285, 240); clock.tick(166);
   assert.ok(events.at(-1).x > 0 && events.at(-1).y > 0);
-  gesture.move(1, 285, 228);
-  assert.deepEqual(events.at(-1), { op: 'move', x: 0, y: -24 });
-  events.length = 0; clock.tick(80);
+  events.length = 0;
+  for (let y = 236; y >= 200; y -= 4) { clock.tick(16); gesture.move(1, 285, y); }
+  assert.ok(events.some(event => event.x > 0 && event.y < 0));
+  clock.tick(112); events.length = 0; clock.tick(80);
   assert.ok(events.length > 0);
   assert.ok(events.every(event => event.x > 0 && event.y === 0));
+});
+
+test('转向启动前的小幅沿边抖动不改变自动移动方向', () => {
+  const { gesture, clock, events } = setup();
+  gesture.down(1, 150, 150); gesture.move(1, 285, 150); clock.tick(150);
+  events.length = 0;
+  for (const y of [151, 149, 152, 150, 148, 151, 150]) { clock.tick(16); gesture.move(1, 285, y); }
+  assert.ok(events.length > 0 && events.every(event => event.x > 0 && event.y === 0));
 });
 
 test('从四个边缘内部向外滑动八像素可以触发', () => {

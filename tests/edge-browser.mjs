@@ -153,7 +153,7 @@ try {
     await touch('touchMove', [[1, p.edge - p.tolerance - 2, p.y]]); await page.waitForSelector('#touchpad[data-edge-state="idle"]');
     await touch('touchEnd'); await stopped(a);
   });
-  await check('四周边缘可双向微调，停下后仍持续向外移动，小幅回摆保持当前边缘', async () => {
+  await check('四周边缘双向滑动生成二维转向，停下后恢复向外直行', async () => {
     for (const side of ['left', 'right', 'top', 'bottom']) {
       const points = await beginSide(side);
       const vertical = side === 'top' || side === 'bottom';
@@ -162,21 +162,51 @@ try {
       await touch('touchMove', [[1, ...points.outward]]);
       const before = moves(a).length;
       await touch('touchMove', [[1, ...points.along]]);
-      await waitFor(() => moves(a).slice(before).some(command => command[tangent] > 0));
+      await waitFor(() => moves(a).slice(before).some(command => command[normal] * direction > 0 && command[tangent] > 0));
       const reverse = [...points.along]; reverse[index] -= 18;
       const beforeReverse = moves(a).length;
       await touch('touchMove', [[1, ...reverse]]);
-      await waitFor(() => moves(a).slice(beforeReverse).some(command => command[tangent] < 0));
+      await waitFor(() => moves(a).slice(beforeReverse).some(command => command[normal] * direction > 0 && command[tangent] < 0));
 
       const bounce = [...points.bounce]; bounce[index] = reverse[index];
       await touch('touchMove', [[1, ...bounce]]);
       assert.equal(await page.locator('#touchpad').getAttribute('data-edge-state'), 'active', side);
+      await pause(130);
       const beforeHold = moves(a).length;
       await waitFor(() => moves(a).length > beforeHold + 3);
       assert.ok(moves(a).slice(beforeHold).every(command => command[normal] * direction > 0 && command[tangent] === 0), side);
       await touch('touchMove', [[1, ...points.stop]]); await page.waitForSelector('#touchpad[data-edge-state="idle"]');
       await touch('touchEnd'); await stopped(a);
     }
+  });
+  await check('横竖屏沿边匀速滑动产生明显转向，合成速度保持稳定', async () => {
+    for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+      await settleViewport(viewport);
+      const point = await begin(); await pause(550);
+      const beforeStraight = moves(a).length, started = performance.now();
+      await pause(200);
+      const straightDuration = performance.now() - started;
+      const straight = moves(a).slice(beforeStraight);
+      const straightSpeed = straight.reduce((sum, command) => sum + Math.hypot(command.x, command.y), 0) * 1000 / straightDuration;
+
+      let beforeTurn = moves(a).length, turnStarted = performance.now();
+      for (let step = 1; step <= 18; step++) {
+        await pause(16); await touch('touchMove', [[1, point.edge, point.y + step * 3]]);
+        if (step === 5) { beforeTurn = moves(a).length; turnStarted = performance.now(); }
+      }
+      const duration = performance.now() - turnStarted;
+      const turn = moves(a).slice(beforeTurn);
+      const x = turn.reduce((sum, command) => sum + command.x, 0), y = turn.reduce((sum, command) => sum + command.y, 0);
+      const angle = Math.atan2(y, x) * 180 / Math.PI;
+      const speed = turn.reduce((sum, command) => sum + Math.hypot(command.x, command.y), 0) * 1000 / duration;
+      assert.ok(turn.length > 4 && turn.every(command => command.x > 0), JSON.stringify({ viewport, turn }));
+      assert.ok(angle >= 18 && angle <= 55, JSON.stringify({ viewport, angle }));
+      assert.ok(Math.abs(speed - straightSpeed) / straightSpeed < 0.2, JSON.stringify({ viewport, speed, straightSpeed }));
+      await pause(130); const beforeHold = moves(a).length; await pause(100);
+      assert.ok(moves(a).slice(beforeHold).every(command => command.x > 0 && command.y === 0));
+      await touch('touchEnd'); await stopped(a);
+    }
+    await settleViewport({ width: 390, height: 844 });
   });
   await check('单指上下左右滚动均支持持续操作并在明确向内回移时停止', async () => {
     await page.click('#settings-open'); await page.selectOption('[name=verticalScroll]', 'both'); await page.selectOption('[name=horizontal]', 'scroll'); await closeDialog('settings-dialog');

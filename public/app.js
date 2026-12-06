@@ -59,7 +59,7 @@ gestures.onEdgeState = state => {
   const feedback = $('edge-feedback');
   feedback.hidden = state === 'idle';
   const scrolling = gestures.mode === 'scrollX' || gestures.mode === 'scrollY';
-  feedback.textContent = state === 'active' ? scrolling ? '边缘持续滚动 · 抬手或向内回移停止' : '沿边滑动可微调 · 抬手或向内回移停止' : state === 'waiting' ? scrolling ? '保持触摸以持续滚动' : '保持触摸以持续移动' : state === 'limited' ? '已停止 · 退回内侧后可继续' : '';
+  feedback.textContent = state === 'active' ? scrolling ? '边缘持续滚动 · 抬手或向内回移停止' : '沿边滑动可转向 · 抬手或向内回移停止' : state === 'waiting' ? scrolling ? '保持触摸以持续滚动' : '保持触摸以持续移动' : state === 'limited' ? '已停止 · 退回内侧后可继续' : '';
   if (previous === 'active') hub.current?.clearMotion();
 };
 gestures.onScrollStart = () => {

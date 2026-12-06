@@ -1,7 +1,7 @@
 export const defaultSettings = Object.freeze({ sensitivity: 1.4, pointerAcceleration: true, scrollSpeed: 1.5, zoomSpeed: 1, reverseScrollX: false, reverseScrollY: false, tap: true, drag: true, edgeMove: false, edgeRangePercent: 10, verticalScroll: 'doubleTap', horizontal: 'navigate', reverseNavigation: false });
 
 const pointerAccelerationProfile = { slowSpeed: 0.12, fullSpeed: 1.2, maxGain: 2.5, pauseMs: 120, sampleFloorMs: 8, riseMs: 40, fallMs: 24 };
-const edgeSteeringThreshold = 3;
+const edgeSteeringProfile = Object.freeze({ threshold: 3, referenceSpeed: 0.18, maxRatio: Math.sqrt(3), sampleWindowMs: 64, smoothingMs: 24, holdMs: 32, settleMs: 96 });
 
 export function normalizeGestureSettings(value = {}) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -86,6 +86,63 @@ export class GestureMachine {
   edgeValid(edge) {
     return this.edge === edge && this.settings.edgeMove === true && ['move', 'scrollX', 'scrollY'].includes(this.mode) && this.points.size === 1 && this.points.has(edge.id);
   }
+  updateEdgeSteering(edge, point, at) {
+    const profile = edgeSteeringProfile, now = this.now();
+    const position = point[edge.steerAxis], previous = edge.steerSamples.at(-1);
+    if (!Number.isFinite(at)) at = now;
+    if (at < previous.at || now - at > profile.settleMs) {
+      edge.steerSamples = [{ at: now, position }]; edge.steerOrigin = position;
+      edge.steerEngaged = false; edge.steerTarget = 0; edge.steerRatio = 0;
+      edge.steerLastDelta = 0; edge.steerMovedAt = -Infinity;
+      return;
+    }
+    if (at === previous.at) return;
+    const delta = position - previous.position;
+    const reversed = delta * edge.steerLastDelta < 0 && Math.abs(delta) >= profile.threshold;
+    if (reversed) edge.steerSamples = [previous];
+    edge.steerSamples.push({ at, position });
+    const cutoff = at - profile.sampleWindowMs;
+    while (edge.steerSamples.length > 2 && edge.steerSamples[1].at <= cutoff) edge.steerSamples.shift();
+    if (!delta) return;
+    if (!edge.steerEngaged) {
+      if (Math.abs(position - edge.steerOrigin) < profile.threshold) return;
+      if (!edge.steering) {
+        const normal = edge.steerAxis === 'y' ? edge.x : edge.y;
+        edge.steerRatio = Math.max(-profile.maxRatio, Math.min(profile.maxRatio, edge[edge.steerAxis] / Math.abs(normal)));
+      }
+      edge.steering = true; edge.steerEngaged = true;
+    }
+    let first = edge.steerSamples[0];
+    if (first.at < cutoff) {
+      const next = edge.steerSamples[1];
+      first = { at: cutoff, position: first.position + (next.position - first.position) * (cutoff - first.at) / (next.at - first.at) };
+    }
+    const velocity = (position - first.position) / (at - first.at);
+    edge.steerTarget = Math.max(-profile.maxRatio, Math.min(profile.maxRatio, velocity / profile.referenceSpeed));
+    edge.steerLastDelta = delta; edge.steerMovedAt = Math.min(now, at);
+  }
+  edgeDirection(edge, now, gap) {
+    if (!edge.steering) return edge;
+    const profile = edgeSteeringProfile, age = now - edge.steerMovedAt;
+    if (age >= profile.settleMs) {
+      if (edge.steerEngaged) {
+        const position = this.points.get(edge.id)[edge.steerAxis];
+        edge.steerSamples = [{ at: now, position }]; edge.steerOrigin = position;
+        edge.steerEngaged = false; edge.steerLastDelta = 0;
+      }
+      edge.steerTarget = 0; edge.steerRatio = 0;
+    } else {
+      const fade = Math.min(1, (profile.settleMs - age) / (profile.settleMs - profile.holdMs));
+      const target = edge.steerTarget * fade;
+      edge.steerRatio += (target - edge.steerRatio) * -Math.expm1(-gap / profile.smoothingMs);
+    }
+    if (!edge.steerRatio) edge[edge.steerAxis === 'x' ? 'remainderX' : 'remainderY'] = 0;
+    const length = Math.hypot(1, edge.steerRatio);
+    // Normalize both axes together so steering preserves the configured travel speed.
+    const normal = (edge.side === 'left' || edge.side === 'top' ? -1 : 1) / length;
+    const tangent = edge.steerRatio / length;
+    return edge.steerAxis === 'y' ? { x: normal, y: tangent } : { x: tangent, y: normal };
+  }
   edgeTick(edge) {
     this.edgeTimer = null;
     if (!this.edgeValid(edge)) { this.stopEdge(); return; }
@@ -95,7 +152,8 @@ export class GestureMachine {
     const multiplier = edge.operation === 'scroll' ? Math.max(0.5, Math.min(4, Number(this.settings.scrollSpeed) || 1.5)) : sensitivity;
     const speed = Math.min(900, (150 + 350 * Math.min(1, elapsed / 500)) * multiplier);
     const step = Math.min(32, gap) * speed / 1000;
-    edge.remainderX += edge.x * step; edge.remainderY += edge.y * step;
+    const direction = edge.operation === 'move' ? this.edgeDirection(edge, now, gap) : edge;
+    edge.remainderX += direction.x * step; edge.remainderY += direction.y * step;
     const x = Math.trunc(edge.remainderX), y = Math.trunc(edge.remainderY);
     edge.remainderX -= x; edge.remainderY -= y; edge.lastTick = now;
     if (x || y) {
@@ -117,13 +175,16 @@ export class GestureMachine {
       edge.started = this.now(); edge.lastTick = edge.started;
       if (edge.operation === 'move') {
         edge.steerAxis = edge.side === 'left' || edge.side === 'right' ? 'y' : 'x';
-        edge.steerPosition = this.points.get(edge.id)[edge.steerAxis]; edge.steering = false;
+        edge.steerOrigin = this.points.get(edge.id)[edge.steerAxis];
+        edge.steerSamples = [{ at: edge.started, position: edge.steerOrigin }];
+        edge.steering = false; edge.steerEngaged = false; edge.steerRatio = 0; edge.steerTarget = 0;
+        edge.steerLastDelta = 0; edge.steerMovedAt = -Infinity;
       }
       this.setEdgeState('active');
       if (this.edgeValid(edge)) this.edgeTimer = this.schedule(() => this.edgeTick(edge), 16);
     }, 150);
   }
-  updateEdge(id, point, dx, dy) {
+  updateEdge(id, point, dx, dy, at) {
     if (!this.settings.edgeMove || !['move', 'scrollX', 'scrollY'].includes(this.mode) || !this.bounds) { this.stopEdge(); return; }
     const tolerance = this.edgeReturnTolerance();
     const position = this.edgePosition(point.x, point.y, this.edge ? tolerance : 0);
@@ -137,15 +198,7 @@ export class GestureMachine {
         const triggerPosition = this.edgePosition(point.x, point.y);
         this.edgeLatched = triggerPosition.left || triggerPosition.right || triggerPosition.top || triggerPosition.bottom;
       } else if (this.edgeState === 'active' && edge.operation === 'move') {
-        const delta = point[edge.steerAxis] - edge.steerPosition;
-        if (edge.steering || Math.abs(delta) >= edgeSteeringThreshold) {
-          if (!edge.steering) {
-            edge.steering = true; edge[edge.steerAxis] = 0;
-            edge[edge.steerAxis === 'x' ? 'remainderX' : 'remainderY'] = 0;
-          }
-          edge.steerPosition = point[edge.steerAxis];
-          if (delta) return { op: 'move', x: edge.steerAxis === 'x' ? delta * this.settings.sensitivity : 0, y: edge.steerAxis === 'y' ? delta * this.settings.sensitivity : 0 };
-        }
+        this.updateEdgeSteering(edge, point, at);
       }
       return;
     }
@@ -241,9 +294,9 @@ export class GestureMachine {
       } else if (!movement && (this.mode === 'move' || this.mode === 'drag')) {
         movement = { op: 'move', x: dx * this.settings.sensitivity, y: dy * this.settings.sensitivity };
       }
-      const edgeMovement = this.updateEdge(id, point, dx, dy);
+      this.updateEdge(id, point, dx, dy, at);
       const multiplier = this.pointerMultiplier(dx, dy, at);
-      if (this.edgeState === 'active') movement = edgeMovement;
+      if (this.edgeState === 'active') movement = null;
       else if (movement?.op === 'move') { movement.x *= multiplier; movement.y *= multiplier; }
       if (movement) this.emit(movement);
       return;
