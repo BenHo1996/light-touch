@@ -66,6 +66,8 @@ npm start -- --open
 
 详细的安装、连接、HTTPS、构建和故障排查说明见 [使用指南](docs/使用指南.md)。应用设置中也有离线使用说明。
 
+各目录附有用途说明。[Android 应用](https://github.com/BenHo1996/light-touch/tree/main/android) · [文档与图片](docs/) · [Windows 原生程序](native/) · [网页界面](public/) · [构建脚本](scripts/) · [电脑服务](server/) · [测试](https://github.com/BenHo1996/light-touch/tree/main/tests)
+
 ```powershell
 npm test                   # 单元与服务测试
 npm run test:compact-layout # 横竖屏布局测试，需要 Microsoft Edge
